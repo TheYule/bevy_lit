@@ -1,4 +1,8 @@
-use bevy::{asset::AsAssetId, prelude::*, render::{RenderApp, extract_component::ExtractComponent}};
+use bevy::{
+    asset::AsAssetId,
+    prelude::*,
+    render::{extract_component::ExtractComponent, RenderApp},
+};
 
 /// A light occluder component. Should be used alongside a Mesh2d
 #[derive(Component, Clone, Debug, Default, Reflect, ExtractComponent, FromTemplate)]

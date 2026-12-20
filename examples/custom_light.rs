@@ -87,7 +87,6 @@ fn setup(
     commands.spawn_scene(bsn! {
         OccluderCursor
         Mesh2d(occluder_mesh)
-        MeshMaterial2d<SpriteMeshMaterial>
         LightOccluder2d
     });
 }

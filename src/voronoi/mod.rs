@@ -32,8 +32,9 @@ use bevy::{
         Extract, Render, RenderApp, RenderStartup, RenderSystems,
     },
     sprite_render::{
-        init_mesh_2d_pipeline, DrawMesh2d, EntitiesNeedingSpecialization, Mesh2dPipeline,
-        Mesh2dPipelineKey, RenderMesh2dInstances, SetMesh2dBindGroup, SetMesh2dViewBindGroup,
+        extract_2d_meshes, init_mesh_2d_pipeline, DrawMesh2d, EntitiesNeedingSpecialization,
+        Mesh2dPipeline, Mesh2dPipelineKey, Mesh2dTransforms, MeshFlags, RenderMaterial2dInstances,
+        RenderMesh2dInstance, RenderMesh2dInstances, SetMesh2dBindGroup, SetMesh2dViewBindGroup,
         ViewKeyCache,
     },
     utils::Parallel,
@@ -73,13 +74,16 @@ impl Plugin for Voronoi2dPlugin {
             .add_systems(
                 ExtractSchedule,
                 (
-                    extract_occluder_specialization
-                        .in_set(DirtySpecializationSystems::CheckForChanges),
-                    extract_occluder_specializations_removed
-                        .in_set(DirtySpecializationSystems::CheckForRemovals),
-                    extract_voronoi_materials,
-                )
-                    .after(extract_light2d_phases),
+                    extract_material_less_occluder_meshes.after(extract_2d_meshes),
+                    (
+                        extract_occluder_specialization
+                            .in_set(DirtySpecializationSystems::CheckForChanges),
+                        extract_occluder_specializations_removed
+                            .in_set(DirtySpecializationSystems::CheckForRemovals),
+                        extract_voronoi_materials,
+                    )
+                        .after(extract_light2d_phases),
+                ),
             )
             .add_systems(
                 RenderStartup,
@@ -160,6 +164,40 @@ pub fn prepare_pending_mask_queues(
         pending_mask_queues.prepare_for_new_frame(view.retained_view_entity);
     }
     pending_mask_queues.expire_stale_views(&all_views);
+}
+
+pub fn extract_material_less_occluder_meshes(
+    mut render_mesh_instances: ResMut<RenderMesh2dInstances>,
+    render_material_instances: Res<RenderMaterial2dInstances>,
+    query: Extract<
+        Query<(Entity, &ViewVisibility, &GlobalTransform, &Mesh2d), With<LightOccluder2d>>,
+    >,
+) {
+    for (entity, view_visibility, transform, mesh) in &query {
+        let main_entity = MainEntity::from(entity);
+        if render_material_instances.contains_key(&main_entity) {
+            continue;
+        }
+
+        if !view_visibility.get() {
+            render_mesh_instances.remove(&main_entity);
+            continue;
+        }
+
+        render_mesh_instances.insert(
+            main_entity,
+            RenderMesh2dInstance {
+                transforms: Mesh2dTransforms {
+                    world_from_local: transform.affine().into(),
+                    flags: MeshFlags::empty().bits(),
+                },
+                material_bindings_index: default(),
+                mesh_asset_id: mesh.id(),
+                automatic_batching: false,
+                tag: 0,
+            },
+        );
+    }
 }
 
 /// Drains entities that need their specializations updated from the main-world
