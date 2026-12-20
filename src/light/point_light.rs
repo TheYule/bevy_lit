@@ -15,7 +15,7 @@ use crate::light::render::{CustomLight2dPlugin, Light2dMaterial, Light2dShaderRe
 pub struct PointLight2dPlugin;
 impl Plugin for PointLight2dPlugin {
     fn build(&self, app: &mut App) {
-        embedded_asset!(app, "point_light.wgsl");
+        embedded_asset!(app, "point_light.wesl");
         app.add_plugins(CustomLight2dPlugin::<PointLight2d>::default());
     }
 }
@@ -76,7 +76,7 @@ impl AsBindGroupShaderType<PointLight2dGpuType> for PointLight2d {
 
 impl Light2dMaterial for PointLight2d {
     fn fragment_shader() -> Light2dShaderRef {
-        AssetPath::from_path_buf(embedded_path!("point_light.wgsl"))
+        AssetPath::from_path_buf(embedded_path!("point_light.wesl"))
             .with_source("embedded")
             .into()
     }

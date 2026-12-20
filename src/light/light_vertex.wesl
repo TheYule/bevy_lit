@@ -1,8 +1,5 @@
-#import bevy_render::{
-    maths::affine3_to_square,
-    view::View,
-}
-#import bevy_lit::light2d_common::{VertexOutput, view}
+import bevy_render::{maths::affine3_to_square, view::View};
+import bevy_lit::light2d_common::{VertexOutput, view};
 
 struct VertexInput {
     @builtin(vertex_index) index: u32,
@@ -19,17 +16,15 @@ struct VertexInput {
 fn vertex(in: VertexInput) -> VertexOutput {
     var out: VertexOutput;
 
-    let vertex_position = vec3<f32>(
-        f32(in.index & 0x1u),
-        f32((in.index & 0x2u) >> 1u),
-        0.0
-    );
+    let vertex_position = vec3<f32>(f32(in.index & 0x1u), f32((in.index & 0x2u) >> 1u), 0.0);
 
-    out.clip_position = view.clip_from_world * affine3_to_square(mat3x4<f32>(
-        in.i_model_transpose_col0,
-        in.i_model_transpose_col1,
-        in.i_model_transpose_col2,
-    )) * vec4<f32>(vertex_position, 1.0);
+    out.clip_position = view.clip_from_world * affine3_to_square(
+            mat3x4<f32>(
+                in.i_model_transpose_col0,
+                in.i_model_transpose_col1,
+                in.i_model_transpose_col2,
+            ),
+        ) * vec4<f32>(vertex_position, 1.0);
     out.uv = vec2<f32>(vertex_position.x, 1.0 - vertex_position.y);
     out.translation_rotation = in.i_original_translation_rotation;
 

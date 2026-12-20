@@ -20,6 +20,7 @@ use bevy::{
     prelude::*,
     render::{
         extract_component::{ComponentUniforms, DynamicUniformIndex},
+        material_bind_groups::FallbackBuffer,
         render_asset::RenderAssets,
         render_phase::{
             AddRenderCommand, DrawFunctions, PhaseItem, PhaseItemExtraIndex, RenderCommand,
@@ -35,6 +36,7 @@ use bevy::{
             TextureFormat, TextureSampleType, VertexState, VertexStepMode,
         },
         renderer::{RenderDevice, RenderQueue},
+        storage::GpuShaderBuffer,
         sync_world::{MainEntity, RenderEntity},
         texture::GpuImage,
         view::{
@@ -42,7 +44,6 @@ use bevy::{
         },
         Extract, Render, RenderApp, RenderStartup, RenderSystems,
     },
-    shader::load_shader_library,
 };
 use bytemuck::{Pod, Zeroable};
 use fixedbitset::FixedBitSet;
@@ -121,8 +122,7 @@ pub struct CustomLight2dPlugin<L: Light2dMaterial>(PhantomData<L>);
 
 impl<L: Light2dMaterial> Plugin for CustomLight2dPlugin<L> {
     fn build(&self, app: &mut App) {
-        load_shader_library!(app, "light_common.wgsl");
-        embedded_asset!(app, "light_vertex.wgsl");
+        embedded_asset!(app, "light_vertex.wesl");
 
         app.add_systems(
             PostUpdate,
@@ -197,7 +197,7 @@ pub fn init_light2d_pipeline<L: Light2dMaterial>(
     asset_server: Res<AssetServer>,
 ) {
     commands.insert_resource(Light2dPipeline::<L> {
-        vertex_shader: load_embedded_asset!(asset_server.as_ref(), "light_vertex.wgsl"),
+        vertex_shader: load_embedded_asset!(asset_server.as_ref(), "light_vertex.wesl"),
         fragment_shader: match L::fragment_shader() {
             Light2dShaderRef::Handle(handle) => handle,
             Light2dShaderRef::Path(path) => asset_server.load(path),
@@ -248,6 +248,7 @@ impl<L: Light2dMaterial> SpecializedRenderPipeline for Light2dPipeline<L> {
                         VertexFormat::Float32x4,
                     ],
                 )],
+                constants: vec![],
             },
             fragment: Some(FragmentState {
                 shader: self.fragment_shader.clone(),
@@ -269,6 +270,7 @@ impl<L: Light2dMaterial> SpecializedRenderPipeline for Light2dPipeline<L> {
                     }),
                     write_mask: ColorWrites::ALL,
                 })],
+                constants: vec![],
             }),
             ..default()
         }
@@ -473,6 +475,8 @@ pub fn prepare_light2d_buffers<L: Light2dMaterial>(
     mut phases: ResMut<ViewSortedRenderPhases<Light2dPhase>>,
     mut light2d_bind_groups: ResMut<PreparedLight2dMaterialBindGroups<L>>,
     system_param: StaticSystemParam<L::Param>,
+    fallback_buffer: Res<FallbackBuffer>,
+    shader_buffer_assets: Res<RenderAssets<GpuShaderBuffer>>,
 ) {
     let mut system_param = system_param.into_inner();
 
@@ -490,6 +494,8 @@ pub fn prepare_light2d_buffers<L: Light2dMaterial>(
                 &L::bind_group_layout_descriptor(&render_device),
                 &render_device,
                 &pipeline_cache,
+                &fallback_buffer,
+                &shader_buffer_assets,
                 &mut system_param,
             ) else {
                 continue;

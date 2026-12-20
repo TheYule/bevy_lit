@@ -1,7 +1,9 @@
-#import bevy_core_pipeline::fullscreen_vertex_shader::FullscreenVertexOutput
+import bevy_core_pipeline::fullscreen_vertex_shader::FullscreenVertexOutput;
 
-@group(0) @binding(0) var mask_texture: texture_2d<f32>;
-@group(0) @binding(1) var sampler_obj: sampler;
+@group(0) @binding(0)
+var mask_texture: texture_2d<f32>;
+@group(0) @binding(1)
+var sampler_obj: sampler;
 
 @fragment
 fn fragment(in: FullscreenVertexOutput) -> @location(0) vec4<f32> {
@@ -14,11 +16,13 @@ fn fragment(in: FullscreenVertexOutput) -> @location(0) vec4<f32> {
     }
 
     let offsets = array<vec2<f32>, 4>(
-        vec2<f32>(1.0, 0.0), vec2<f32>(-1.0, 0.0),
-        vec2<f32>(0.0, 1.0), vec2<f32>(0.0, -1.0)
-    );
+            vec2<f32>(1.0, 0.0),
+            vec2<f32>(-1.0, 0.0),
+            vec2<f32>(0.0, 1.0),
+            vec2<f32>(0.0, -1.0),
+        );
 
-    for (var i = 0; i < 4; i++) {
+    for(var i = 0; i < 4; i++) {
         let neighbor_uv = (in.position.xy + offsets[i]) / screen_size;
         let neighbor_mask = textureSampleLevel(mask_texture, sampler_obj, neighbor_uv, 0.0).r;
 

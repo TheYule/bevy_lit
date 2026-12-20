@@ -17,8 +17,9 @@ pub struct Lighting2dPlugin;
 
 impl Plugin for Lighting2dPlugin {
     fn build(&self, app: &mut App) {
-        load_shader_library!(app, "view_transformations.wgsl");
-        load_shader_library!(app, "settings_types.wgsl");
+        load_shader_library!(app, "light2d_common.wesl");
+        load_shader_library!(app, "view_transformations.wesl");
+        load_shader_library!(app, "settings_types.wesl");
 
         app.add_plugins((
             Light2dRenderPlugin,

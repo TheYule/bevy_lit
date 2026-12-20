@@ -2,7 +2,7 @@ use bevy::{
     prelude::*,
     render::{
         extract_component::ExtractComponent, render_resource::ShaderType,
-        sync_world::SyncToRenderWorld,
+        sync_world::SyncToRenderWorld, RenderApp,
     },
 };
 
@@ -78,6 +78,7 @@ impl Default for PenetrationSettings {
 /// lighting effects
 #[derive(Component, Clone, Reflect, ExtractComponent)]
 #[require(SyncToRenderWorld, AmbientLight2d)]
+#[extract_app(RenderApp)]
 pub struct Lighting2dSettings {
     /// Raymarch settings
     pub raymarch: RaymarchSettings,

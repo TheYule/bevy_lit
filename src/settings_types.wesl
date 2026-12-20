@@ -1,10 +1,8 @@
-#define_import_path bevy_lit::settings_types
-
 struct RaymarchSettings {
     max_steps: u32,
     jitter: f32,
     sharpness: f32,
-    _pad: u32
+    _pad: u32,
 }
 
 struct PenetrationSettings {

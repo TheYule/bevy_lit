@@ -1,14 +1,7 @@
-#import bevy_lit::{
-    view_transformations::frag_to_world,
-    light2d_common::{
-        VertexOutput,
-        settings,
-        view,
-        get_sdf,
-        attenuation,
-        raymarch
-    },
-}
+import bevy_lit::{
+    light2d_common::{VertexOutput, attenuation, get_sdf, raymarch, settings, view},
+    view_transformations::frag_to_world
+};
 
 struct SpotLight2d {
     color: vec4<f32>,
@@ -21,7 +14,8 @@ struct SpotLight2d {
     cast_shadows: u32,
 }
 
-@group(1) @binding(0) var<uniform> light: SpotLight2d;
+@group(1) @binding(0)
+var<uniform> light: SpotLight2d;
 
 @fragment
 fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
@@ -31,11 +25,11 @@ fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
 
     let light_dist = distance(pos, light_center);
     let radial_attenuation = attenuation(
-        light.inner_radius,
-        light.outer_radius,
-        light.radial_falloff,
-        light_dist
-    );
+            light.inner_radius,
+            light.outer_radius,
+            light.radial_falloff,
+            light_dist,
+        );
 
     if radial_attenuation == 0.0 {
         discard;
@@ -45,11 +39,11 @@ fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
     let dot_product = dot(light_direction, fragment_direction);
     let angle_diff = acos(clamp(dot_product, -1.0, 1.0));
     let angular_attenuation = attenuation(
-        light.inner_angle,
-        light.outer_angle,
-        light.angular_falloff,
-        angle_diff
-    );
+            light.inner_angle,
+            light.outer_angle,
+            light.angular_falloff,
+            angle_diff,
+        );
 
     if angular_attenuation == 0.0 {
         discard;

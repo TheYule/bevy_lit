@@ -15,7 +15,7 @@ use crate::light::render::{CustomLight2dPlugin, Light2dMaterial, Light2dShaderRe
 pub struct TextureLight2dPlugin;
 impl Plugin for TextureLight2dPlugin {
     fn build(&self, app: &mut App) {
-        embedded_asset!(app, "texture_light.wgsl");
+        embedded_asset!(app, "texture_light.wesl");
         app.add_plugins(CustomLight2dPlugin::<TextureLight2d>::default());
     }
 }
@@ -66,7 +66,7 @@ impl AsBindGroupShaderType<Texture2dGpuType> for TextureLight2d {
 
 impl Light2dMaterial for TextureLight2d {
     fn fragment_shader() -> Light2dShaderRef {
-        AssetPath::from_path_buf(embedded_path!("texture_light.wgsl"))
+        AssetPath::from_path_buf(embedded_path!("texture_light.wesl"))
             .with_source("embedded")
             .into()
     }

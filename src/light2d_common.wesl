@@ -1,27 +1,32 @@
-#define_import_path bevy_lit::light2d_common
+// #define_import_path bevy_lit::light2d_common
 
-#import bevy_render::view::{
+import bevy_render::view::{
     View,
     frag_coord_to_ndc,
+    ndc_to_uv,
     position_ndc_to_world,
     position_world_to_ndc,
-    ndc_to_uv,
-    uv_to_ndc,
-}
-#import bevy_lit::{
+    uv_to_ndc
+};
+import bevy_lit::{
     settings_types::Lighting2dSettings,
-    view_transformations::{world_to_uv, frag_to_world},
-}
+    view_transformations::{frag_to_world, world_to_uv}
+};
 
-@group(0) @binding(0) var<uniform> view: View;
-@group(0) @binding(1) var<uniform> settings: Lighting2dSettings;
-@group(0) @binding(2) var voronoi_texture: texture_2d<f32>;
-@group(0) @binding(3) var voronoi_sampler: sampler;
+@group(0) @binding(0)
+var<uniform> view: View;
+@group(0) @binding(1)
+var<uniform> settings: Lighting2dSettings;
+@group(0) @binding(2)
+var voronoi_texture: texture_2d<f32>;
+@group(0) @binding(3)
+var voronoi_sampler: sampler;
 
 struct VertexOutput {
     @builtin(position) clip_position: vec4<f32>,
     @location(0) uv: vec2<f32>,
-    @location(2) @interpolate(flat) translation_rotation: vec4<f32>,
+    @interpolate(flat)
+    @location(2) translation_rotation: vec4<f32>,
 }
 
 fn attenuation(inner: f32, outer: f32, falloff: f32, diff: f32) -> f32 {
@@ -69,7 +74,7 @@ fn raymarch(ray_origin: vec2<f32>, ray_target: vec2<f32>) -> f32 {
     var ray_progress = 0.0;
     var light_contrib = 1.0;
 
-    for (var i = 0u; i < max_steps; i++) {
+    for(var i = 0u; i < max_steps; i++) {
         // ray found target
         if ray_progress > stop_at {
             return light_contrib;

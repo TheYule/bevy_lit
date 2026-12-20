@@ -2,10 +2,10 @@ use bevy::{
     asset::{embedded_asset, load_embedded_asset, AssetEventSystems},
     core_pipeline::FullscreenShader,
     ecs::system::{lifetimeless::SRes, SystemParamItem},
+    extract::MainEntityHashSet,
     math::FloatOrd,
-    mesh::Mesh2d,
-    mesh::MeshVertexBufferLayoutRef,
-    platform::collections::HashSet,
+    mesh::{Mesh2d, MeshVertexBufferLayoutRef},
+    platform::collections::{HashMap, HashSet},
     prelude::*,
     render::{
         batching::no_gpu_preprocessing::batch_and_prepare_sorted_render_phase,
@@ -34,7 +34,7 @@ use bevy::{
     sprite_render::{
         init_mesh_2d_pipeline, DrawMesh2d, EntitiesNeedingSpecialization, Mesh2dPipeline,
         Mesh2dPipelineKey, RenderMesh2dInstances, SetMesh2dBindGroup, SetMesh2dViewBindGroup,
-        SpecializedMaterial2dPipelineCache, ViewKeyCache,
+        ViewKeyCache,
     },
     utils::Parallel,
 };
@@ -47,9 +47,9 @@ use crate::{
 pub struct Voronoi2dPlugin;
 impl Plugin for Voronoi2dPlugin {
     fn build(&self, app: &mut App) {
-        embedded_asset!(app, "mask.wgsl");
-        embedded_asset!(app, "flood_seed.wgsl");
-        embedded_asset!(app, "flood.wgsl");
+        embedded_asset!(app, "mask.wesl");
+        embedded_asset!(app, "flood_seed.wesl");
+        embedded_asset!(app, "flood.wesl");
 
         app.add_plugins(ExtractComponentPlugin::<LightOccluder2d>::default())
             .init_resource::<EntitiesNeedingSpecialization<LightOccluder2d>>()
@@ -64,10 +64,10 @@ impl Plugin for Voronoi2dPlugin {
 
         render_app
             .init_resource::<SpecializedMeshPipelines<MaskPipeline>>()
+            .init_resource::<SpecializedMaskPipelineCache>()
             .init_resource::<RenderVoronoiMaterials>()
             .init_resource::<MaskMaterialBindGroups>()
             .init_resource::<DrawFunctions<VoronoiPhase>>()
-            .init_resource::<SpecializedMaterial2dPipelineCache<LightOccluder2d>>()
             .init_resource::<PendingMaskQueues>()
             .add_render_command::<VoronoiPhase, DrawMaskMesh>()
             .add_systems(
@@ -237,6 +237,7 @@ impl SpecializedMeshPipeline for MaskPipeline {
                     blend: None,
                     write_mask: ColorWrites::ALL,
                 })],
+                constants: vec![],
             }),
             depth_stencil: None,
             multisample: Default::default(),
@@ -252,7 +253,7 @@ pub fn init_mask_pipeline(
 ) {
     commands.insert_resource(MaskPipeline {
         mesh_pipeline: mesh_2d_pipeline.clone(),
-        shader: load_embedded_asset!(asset_server.as_ref(), "mask.wgsl"),
+        shader: load_embedded_asset!(asset_server.as_ref(), "mask.wesl"),
         material_layout: BindGroupLayoutDescriptor::new(
             "mask_material_bind_group_layout",
             &BindGroupLayoutEntries::sequential(
@@ -266,6 +267,11 @@ pub fn init_mask_pipeline(
     });
 }
 
+#[derive(Resource, Default, Deref, DerefMut)]
+pub struct SpecializedMaskPipelineCache(
+    pub HashMap<RetainedViewEntity, MainEntityHashMap<CachedRenderPipelineId>>,
+);
+
 pub fn specialize_mask_meshes(
     render_meshes: Res<RenderAssets<RenderMesh>>,
     pipeline_cache: Res<PipelineCache>,
@@ -277,9 +283,7 @@ pub fn specialize_mask_meshes(
     render_material_instances: Res<RenderVoronoiMaterials>,
     dirty_specializations: Res<DirtySpecializations>,
     mut pending_mask_queues: ResMut<PendingMaskQueues>,
-    mut specialized_material_pipeline_cache: ResMut<
-        SpecializedMaterial2dPipelineCache<LightOccluder2d>,
-    >,
+    mut specialized_material_pipeline_cache: ResMut<SpecializedMaskPipelineCache>,
 ) {
     if render_material_instances.is_empty() {
         return;
@@ -292,7 +296,7 @@ pub fn specialize_mask_meshes(
         let view_key = *views_key;
 
         let view_specialized_material_pipeline_cache = specialized_material_pipeline_cache
-            .entry(*view_entity)
+            .entry(view.retained_view_entity)
             .or_default();
 
         let Some(visible_entities) = visible_entities.get::<Mesh2d>() else {
@@ -343,11 +347,7 @@ pub fn specialize_mask_meshes(
                 continue;
             };
 
-            let mesh_key = view_key
-                | Mesh2dPipelineKey::from_primitive_topology_and_strip_index(
-                    mesh.primitive_topology(),
-                    mesh.index_format(),
-                );
+            let mesh_key = view_key | Mesh2dPipelineKey::from_bits_retain(mesh.key_bits.bits());
 
             let pipeline_id =
                 mask_pipelines.specialize(&pipeline_cache, &mask_pipeline, mesh_key, &mesh.layout);
@@ -369,21 +369,20 @@ pub fn queue_mask_meshes(
     render_meshes: Res<RenderAssets<RenderMesh>>,
     render_mesh_instances: Res<RenderMesh2dInstances>,
     mut mask_render_phase: ResMut<ViewSortedRenderPhases<VoronoiPhase>>,
-    views: Query<(&MainEntity, &ExtractedView, &RenderVisibleEntities)>,
+    views: Query<(&ExtractedView, &RenderVisibleEntities)>,
     render_material_instances: Res<RenderVoronoiMaterials>,
     dirty_specializations: Res<DirtySpecializations>,
     mut pending_mask_queues: ResMut<PendingMaskQueues>,
-    specialized_material_pipeline_cache: ResMut<
-        SpecializedMaterial2dPipelineCache<LightOccluder2d>,
-    >,
+    specialized_material_pipeline_cache: ResMut<SpecializedMaskPipelineCache>,
+    mut mesh_instances_queued_this_iteration_scratch_space: Local<MainEntityHashSet>,
 ) {
     if render_material_instances.is_empty() {
         return;
     }
 
-    for (view_entity, view, visible_entities) in &views {
+    for (view, visible_entities) in &views {
         let Some(view_specialized_material_pipeline_cache) =
-            specialized_material_pipeline_cache.get(view_entity)
+            specialized_material_pipeline_cache.get(&view.retained_view_entity)
         else {
             continue;
         };
@@ -428,6 +427,7 @@ pub fn queue_mask_meshes(
             view.retained_view_entity,
             visible_entities,
             &view_pending_mask_queues.prev_frame,
+            &mut mesh_instances_queued_this_iteration_scratch_space,
         ) {
             let Some(pipeline_id) = view_specialized_material_pipeline_cache
                 .get(visible_entity)
@@ -570,7 +570,7 @@ pub fn init_flood_pipeline(
         layout: vec![seed_layout.clone()],
         vertex: fullscreen_vertex_state.clone(),
         fragment: Some(FragmentState {
-            shader: load_embedded_asset!(asset_server.as_ref(), "flood_seed.wgsl"),
+            shader: load_embedded_asset!(asset_server.as_ref(), "flood_seed.wesl"),
             shader_defs: vec![],
             entry_point: Some("fragment".into()),
             targets: vec![Some(ColorTargetState {
@@ -578,6 +578,7 @@ pub fn init_flood_pipeline(
                 blend: None,
                 write_mask: ColorWrites::ALL,
             })],
+            constants: vec![],
         }),
         ..default()
     });
@@ -599,7 +600,7 @@ pub fn init_flood_pipeline(
         layout: vec![layout.clone()],
         vertex: fullscreen_vertex_state,
         fragment: Some(FragmentState {
-            shader: load_embedded_asset!(asset_server.as_ref(), "flood.wgsl"),
+            shader: load_embedded_asset!(asset_server.as_ref(), "flood.wesl"),
             shader_defs: vec![],
             entry_point: Some("fragment".into()),
             targets: vec![Some(ColorTargetState {
@@ -607,6 +608,7 @@ pub fn init_flood_pipeline(
                 blend: None,
                 write_mask: ColorWrites::ALL,
             })],
+            constants: vec![],
         }),
         ..default()
     });

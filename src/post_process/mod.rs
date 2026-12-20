@@ -17,9 +17,9 @@ pub mod render;
 pub struct Lighting2dSettingsPlugin;
 impl Plugin for Lighting2dSettingsPlugin {
     fn build(&self, app: &mut App) {
-        embedded_asset!(app, "penetration.wgsl");
-        embedded_asset!(app, "blur.wgsl");
-        embedded_asset!(app, "composite.wgsl");
+        embedded_asset!(app, "penetration.wesl");
+        embedded_asset!(app, "blur.wesl");
+        embedded_asset!(app, "composite.wesl");
 
         app.add_plugins(UniformComponentPlugin::<ExtractedLighting2dSettings>::default());
 

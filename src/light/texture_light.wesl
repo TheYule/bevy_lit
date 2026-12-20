@@ -1,23 +1,19 @@
-#import bevy_lit::{
-    view_transformations::frag_to_world,
-    light2d_common::{
-        VertexOutput,
-        settings,
-        view,
-        get_sdf,
-        attenuation,
-        raymarch
-    },
-}
+import bevy_lit::{
+    light2d_common::{VertexOutput, attenuation, get_sdf, raymarch, settings, view},
+    view_transformations::frag_to_world
+};
 
 struct TextureLight2d {
     color: vec4<f32>,
     cast_shadows: u32,
 }
 
-@group(1) @binding(0) var<uniform> light: TextureLight2d;
-@group(1) @binding(1) var light_texture: texture_2d<f32>;
-@group(1) @binding(2) var light_sampler: sampler;
+@group(1) @binding(0)
+var<uniform> light: TextureLight2d;
+@group(1) @binding(1)
+var light_texture: texture_2d<f32>;
+@group(1) @binding(2)
+var light_sampler: sampler;
 
 @fragment
 fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {

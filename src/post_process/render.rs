@@ -50,6 +50,7 @@ fn create_post_process_pipeline(
                 blend: None,
                 write_mask: ColorWrites::ALL,
             })],
+            constants: vec![],
         }),
         immediate_size: 0,
         primitive: Default::default(),
@@ -71,7 +72,7 @@ pub fn init_post_process_pipelines(
         &pipeline_cache,
         &fullscreen_shader,
         "penetration_bind_group_layout",
-        load_embedded_asset!(asset_server.as_ref(), "penetration.wgsl"),
+        load_embedded_asset!(asset_server.as_ref(), "penetration.wesl"),
         &BindGroupLayoutEntries::sequential(
             ShaderStages::FRAGMENT,
             (
@@ -88,7 +89,7 @@ pub fn init_post_process_pipelines(
         &pipeline_cache,
         &fullscreen_shader,
         "blur_bind_group_layout",
-        load_embedded_asset!(asset_server.as_ref(), "blur.wgsl"),
+        load_embedded_asset!(asset_server.as_ref(), "blur.wesl"),
         &BindGroupLayoutEntries::sequential(
             ShaderStages::FRAGMENT,
             (
@@ -120,7 +121,7 @@ pub fn init_lighting2d_composite_pipeline(
     fullscreen_shader: Res<FullscreenShader>,
 ) {
     commands.insert_resource(Lighting2dCompositePipeline {
-        shader: load_embedded_asset!(asset_server.as_ref(), "composite.wgsl"),
+        shader: load_embedded_asset!(asset_server.as_ref(), "composite.wesl"),
         fullscreen_shader: fullscreen_shader.clone(),
         layout: BindGroupLayoutDescriptor::new(
             "composite_bind_group_layout",
@@ -160,6 +161,7 @@ impl SpecializedRenderPipeline for Lighting2dCompositePipeline {
                     blend: None,
                     write_mask: ColorWrites::ALL,
                 })],
+                constants: vec![],
             }),
             primitive: Default::default(),
             depth_stencil: None,
