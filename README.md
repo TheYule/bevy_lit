@@ -52,12 +52,11 @@ fn setup(mut commands: Commands, mut meshes: ResMut<Assets<Mesh>>) {
     });
 
     commands.spawn_scene(bsn! {
-        PointLight2d { color: { Color::WHITE }, intensity: 3.0, outer_radius: 200.0, falloff: 2.0 }
+        PointLight2d { color: Color::WHITE, intensity: 3.0, outer_radius: 200.0, falloff: 2.0 }
     });
 
-    let mesh = meshes.add(Circle::new(50.0));
     commands.spawn_scene(bsn! {
-        Mesh2d(mesh)
+        Mesh2d(asset_value(Circle::new(50.0)))
         LightOccluder2d
         Transform::from_xyz(0.0, 200.0, 0.0)
     });
@@ -68,6 +67,7 @@ fn setup(mut commands: Commands, mut meshes: ResMut<Assets<Mesh>>) {
 
 | `bevy`   | `bevy_lit`  |
 | -------- | ----------- |
+| `0.20`   | `0.12`      |
 | `0.19`   | `0.11`      |
 | `0.18`   | `0.10`      |
 | `0.17.3` | `0.9`       |
