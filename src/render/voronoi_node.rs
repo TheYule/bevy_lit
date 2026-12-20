@@ -18,8 +18,8 @@ use crate::{
     voronoi::FloodPipeline,
 };
 
-pub fn run_mask_pass<'w>(
-    world: &'w World,
+pub fn run_mask_pass(
+    world: &World,
     render_context: &mut RenderContext,
     phase: &SortedRenderPhase<VoronoiPhase>,
     view_entity: &Entity,
@@ -175,10 +175,12 @@ pub fn voronoi_render_system(
         .resource::<VoronoiTextures>()
         .get(&view.retained_view_entity)
         .cloned()
-        .expect(&format!(
-            "Expected the voronoi texture for {:?} exist",
-            view.retained_view_entity.main_entity.id()
-        ));
+        .unwrap_or_else(|| {
+            panic!(
+                "Expected the voronoi texture for {:?} exist",
+                view.retained_view_entity.main_entity.id()
+            )
+        });
 
     run_mask_pass(
         world,

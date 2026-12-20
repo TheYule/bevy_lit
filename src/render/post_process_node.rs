@@ -217,18 +217,22 @@ pub fn post_process_render_system(
     let mut lighting_texture = world
         .resource::<LightingTextures>()
         .get(&view.retained_view_entity)
-        .expect(&format!(
-            "Expected the lighting texture for view {:?} to exist",
-            view.retained_view_entity.main_entity.id()
-        ))
+        .unwrap_or_else(|| {
+            panic!(
+                "Expected the lighting texture for view {:?} to exist",
+                view.retained_view_entity.main_entity.id()
+            )
+        })
         .clone();
     let voronoi_texture = world
         .resource::<VoronoiTextures>()
         .get(&view.retained_view_entity)
-        .expect(&format!(
-            "Expected the voronoi texture for view {:?} to exist",
-            view.retained_view_entity.main_entity.id()
-        ))
+        .unwrap_or_else(|| {
+            panic!(
+                "Expected the voronoi texture for view {:?} to exist",
+                view.retained_view_entity.main_entity.id()
+            )
+        })
         .clone();
 
     if should_run_penetration_pass(&lighting_settings.penetration) {
