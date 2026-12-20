@@ -39,7 +39,7 @@ fn setup(
     commands.spawn_scene(bsn! {
         PointLight2d { intensity: 4.0, outer_radius: 512.0 }
         CursorLight
-        Transform { rotation: { Quat::from_rotation_z(-90_f32.to_radians()) } }
+        Transform { rotation: Quat::from_rotation_z(-90_f32.to_radians()) }
     });
 
     let rect = meshes.add(Rectangle::from_length(100.));

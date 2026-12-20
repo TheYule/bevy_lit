@@ -23,7 +23,7 @@ struct MovingLights;
 
 const X_EXTENT: f32 = 700.;
 
-fn setup(mut commands: Commands, mut meshes: ResMut<Assets<Mesh>>, assets: Res<AssetServer>) {
+fn setup(mut commands: Commands, assets: Res<AssetServer>) {
     commands.spawn_scene(bsn! {
         Camera2d
         Lighting2dSettings {
@@ -31,7 +31,7 @@ fn setup(mut commands: Commands, mut meshes: ResMut<Assets<Mesh>>, assets: Res<A
             edge_intensity: 4.0,
             raymarch: RaymarchSettings { max_steps: 32, jitter_contrib: 0.5, sharpness: 10.0 },
         }
-        AmbientLight2d { intensity: 0.1, color: { Color::from(BLUE_300) } }
+        AmbientLight2d { intensity: 0.1, color: Color::from(BLUE_300) }
     });
 
     let lettering_handle = assets.load("abc.png");
@@ -39,9 +39,14 @@ fn setup(mut commands: Commands, mut meshes: ResMut<Assets<Mesh>>, assets: Res<A
     let occluder_mask = lettering_handle;
 
     commands.spawn_scene(bsn! {
-        Mesh2d({ meshes.add(Rectangle::new(411., 200.)) })
+        Mesh2d(asset_value(Rectangle::new(411., 200.)))
         Sprite { image: sprite_image, color: { Color::WHITE } }
-        LightOccluder2d { occluder_mask: occluder_mask }
+        LightOccluder2d { occluder_mask }
+        // Children [
+        //     Mesh2d(asset_value(Rectangle::new(411., 200.)))
+        //     MeshMaterial2d<SpriteMeshMaterial>
+        //     LightOccluder2d { occluder_mask }
+        // ]
     });
 
     commands.spawn_scene(bsn! {
@@ -53,21 +58,22 @@ fn setup(mut commands: Commands, mut meshes: ResMut<Assets<Mesh>>, assets: Res<A
                 intensity: 2.0,
                 outer_radius: 1100.0,
                 falloff: 3.0,
-                color: { Color::from(BLUE_600) },
-            } Transform::from_xyz(-X_EXTENT + 50. / 2., 0.0, 0.0),
+                color: Color::from(BLUE_600),
+            } Transform::from_xyz(-X_EXTENT + 50. / 2., 0.0, 0.0)
+            --
             PointLight2d {
                 intensity: 2.0,
                 outer_radius: 1100.0,
                 falloff: 3.0,
-                color: { Color::from(BLUE_600) },
-            } Transform::from_xyz(X_EXTENT + 50. / 2., 0.0, 0.0),
+                color: Color::from(BLUE_600),
+            } Transform::from_xyz(X_EXTENT + 50. / 2., 0.0, 0.0)
         ]
     });
 
     commands.spawn_scene(bsn! {
         CursorLight
         PointLight2d {
-            color: { Color::from(YELLOW_600) },
+            color: Color::from(YELLOW_600),
             intensity: 2.0,
             outer_radius: 400.0,
             falloff: 10.0,

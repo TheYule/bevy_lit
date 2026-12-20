@@ -35,7 +35,7 @@ impl Default for ToonLight2d {
 
 impl Light2dMaterial for ToonLight2d {
     fn fragment_shader() -> Light2dShaderRef {
-        "toon_light.wgsl".into()
+        "toon_light.wesl".into()
     }
 
     fn light_size(&self) -> Light2dSize {
@@ -87,6 +87,7 @@ fn setup(
     commands.spawn_scene(bsn! {
         OccluderCursor
         Mesh2d(occluder_mesh)
+        MeshMaterial2d<SpriteMeshMaterial>
         LightOccluder2d
     });
 }

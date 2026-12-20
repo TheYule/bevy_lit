@@ -28,7 +28,7 @@ fn setup(
             raymarch: RaymarchSettings { max_steps: 32, jitter_contrib: 0.0, sharpness: 64. },
             scale: 0.125,
         }
-        AmbientLight2d { intensity: 0.2, color: { Color::from(BLUE_300) } }
+        AmbientLight2d { intensity: 0.2, color: Color::from(BLUE_300) }
     });
     camera.insert(Projection::Orthographic(OrthographicProjection {
         scaling_mode: ScalingMode::FixedHorizontal {
@@ -42,7 +42,7 @@ fn setup(
         CursorLight
         TextureLight2d {
             image: light_mask,
-            color: { Color::from(YELLOW_400) },
+            color: Color::from(YELLOW_400),
             intensity: 1.0,
             cast_shadows: true,
         }

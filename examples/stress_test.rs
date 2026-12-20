@@ -48,7 +48,7 @@ fn setup(
     // spawn point light
     commands.spawn_scene(bsn! {
         Torch
-        PointLight2d { color: { Color::WHITE }, intensity: 3.0, outer_radius: 200.0, falloff: 1.0 }
+        PointLight2d { color: Color::WHITE, intensity: 3.0, outer_radius: 200.0, falloff: 1.0 }
     });
 
     let mut rng = SmallRng::seed_from_u64(0);

@@ -34,8 +34,8 @@ fn setup(
         CursorLight
         SpotLight2d { intensity: 4.0, outer_radius: 1024.0, outer_angle: 15.0 }
         Transform {
-            translation: { Vec3::new(0.0, 512.0, 0.0) },
-            rotation: { Quat::from_rotation_z(-90_f32.to_radians()) },
+            translation: Vec3::new(0.0, 512.0, 0.0),
+            rotation: Quat::from_rotation_z(-90_f32.to_radians()),
         }
     });
 

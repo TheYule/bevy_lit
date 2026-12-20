@@ -78,13 +78,14 @@ fn setup(
                 intensity: 2.0,
                 outer_radius: 1100.0,
                 falloff: 3.0,
-            } Transform::from_xyz(-X_EXTENT + 50. / 2., 0.0, 0.0),
+            } Transform::from_xyz(-X_EXTENT + 50. / 2., 0.0, 0.0)
+            --
             PointLight2d {
                 color: { Color::from(BLUE_600) },
                 intensity: 2.0,
                 outer_radius: 1100.0,
                 falloff: 3.0,
-            } Transform::from_xyz(X_EXTENT + 50. / 2., 0.0, 0.0),
+            } Transform::from_xyz(X_EXTENT + 50. / 2., 0.0, 0.0)
         ]
     });
 
