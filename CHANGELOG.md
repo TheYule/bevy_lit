@@ -9,21 +9,18 @@
 ### Breaking
 
 - Minimum Bevy version is now 0.20
-- `Sprite` and `Mesh2d` components can no longer be together due to Bevy's unification of the 2d backend.
+- `Sprite` and `Mesh2d` components no longer work together due to Bevy's unification of the 2d backend.
 
 ### Migration
 
-Make `Mesh2d` and `LightOccluder2d` components children of entities with `Sprite` components.
+Replace `Sprite` with `MeshMaterial2d<ColorMaterial>`.
 
 ```diff
  commands.spawn_scene(bsn! {
-     Sprite { image: { image_handle.clone() } }
--    Mesh2d(mesh_handle)
--    LightOccluder2d { occluder_mask: image_handle }
-+    Children [
-+        Mesh2d(mesh_handle)
-+        LightOccluder2d { occluder_mask: image_handle }
-+    ]
+-    Sprite { image: { image_handle.clone() } }
+     Mesh2d(mesh_handle)
++    MeshMaterial2d<ColorMaterial>(asset_value(ColorMaterial::from(image_handle.clone())))
+     LightOccluder2d { occluder_mask: image_handle }
  });
 ```
 
