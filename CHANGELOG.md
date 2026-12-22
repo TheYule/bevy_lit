@@ -1,5 +1,32 @@
 # Changelog
 
+## 0.12.0
+
+### Features
+
+- **Bevy 0.20 support** – upgraded to the latest Bevy release
+
+### Breaking
+
+- Minimum Bevy version is now 0.20
+- `Sprite` and `Mesh2d` components can no longer be together due to Bevy's unification of the 2d backend.
+
+### Migration
+
+Make `Mesh2d` and `LightOccluder2d` components children of entities with `Sprite` components.
+
+```diff
+ commands.spawn_scene(bsn! {
+     Sprite { image: { image_handle.clone() } }
+-    Mesh2d(mesh_handle)
+-    LightOccluder2d { occluder_mask: image_handle }
++    Children [
++        Mesh2d(mesh_handle)
++        LightOccluder2d { occluder_mask: image_handle }
++    ]
+ });
+```
+
 ## 0.11.0
 
 ### Features
@@ -121,7 +148,7 @@ The basic gist is that now `LightOccluder2d` works like a material for `Mesh2d`.
 commands.spawn((Mesh2d(..), LightOccluder2d::default()));
 ```
 
-You can also pass a `occluder_mask` to the occluder (any image with a transparent background). The alpha channel will be used to determine wether the pixel should be occluded or not:
+You can also pass an `occluder_mask` to the occluder (any image with a transparent background). The alpha channel will be used to determine wether the pixel should be occluded or not:
 
 ```rust
 commands.spawn((
