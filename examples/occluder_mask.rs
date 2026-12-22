@@ -39,12 +39,9 @@ fn setup(mut commands: Commands, assets: Res<AssetServer>) {
     let occluder_mask = lettering_handle;
 
     commands.spawn_scene(bsn! {
-        Sprite { image: sprite_image }
-        // Sprite and Mesh2d can no longer be together in Bevy 0.20
-        Children [
-            Mesh2d(asset_value(Rectangle::new(411., 200.)))
-            LightOccluder2d { occluder_mask }
-        ]
+        Mesh2d(asset_value(Rectangle::new(411., 200.)))
+        MeshMaterial2d<ColorMaterial>(asset_value(ColorMaterial::from(sprite_image)))
+        LightOccluder2d { occluder_mask }
     });
 
     commands.spawn_scene(bsn! {
