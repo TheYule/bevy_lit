@@ -46,7 +46,7 @@ fn setup(
             intensity: 1.0,
             cast_shadows: true,
         }
-        Sprite { custom_size: { Some(Vec2::splat(8.0)) } }
+        Sprite { custom_size: Vec2::splat(8.0) }
     });
 
     let tile = meshes.add(Rectangle::from_length(16.));

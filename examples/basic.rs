@@ -36,7 +36,7 @@ fn setup(
             edge_intensity: 8.0,
             raymarch: RaymarchSettings { max_steps: 32, jitter_contrib: 0.5, sharpness: 10. },
         }
-        AmbientLight2d { intensity: 0.1, color: { Color::from(BLUE_300) } }
+        AmbientLight2d { intensity: 0.1, color: Color::from(BLUE_300) }
     });
 
     let shapes = [
@@ -74,14 +74,14 @@ fn setup(
         Visibility
         Children [
             PointLight2d {
-                color: { Color::from(BLUE_600) },
+                color: Color::from(BLUE_600),
                 intensity: 2.0,
                 outer_radius: 1100.0,
                 falloff: 3.0,
             } Transform::from_xyz(-X_EXTENT + 50. / 2., 0.0, 0.0)
             --
             PointLight2d {
-                color: { Color::from(BLUE_600) },
+                color: Color::from(BLUE_600),
                 intensity: 2.0,
                 outer_radius: 1100.0,
                 falloff: 3.0,
@@ -92,7 +92,7 @@ fn setup(
     commands.spawn_scene(bsn! {
         CursorLight
         PointLight2d {
-            color: { Color::from(YELLOW_600) },
+            color: Color::from(YELLOW_600),
             intensity: 2.0,
             outer_radius: 400.0,
             falloff: 10.0,
