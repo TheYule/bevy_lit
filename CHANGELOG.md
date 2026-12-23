@@ -5,6 +5,7 @@
 ### Features
 
 - **Bevy 0.20 support** – upgraded to the latest Bevy release
+- **Native `Sprite` support** – You no longer need to include a `Mesh2d` when using a `Sprite` with a `LightOccluder2d`
 
 ### Breaking
 
@@ -13,13 +14,12 @@
 
 ### Migration
 
-Replace `Sprite` with `MeshMaterial2d<ColorMaterial>`.
+Remove the `Mesh2d` component.
 
 ```diff
  commands.spawn_scene(bsn! {
--    Sprite { image: { image_handle.clone() } }
-     Mesh2d(mesh_handle)
-+    MeshMaterial2d<ColorMaterial>(asset_value(ColorMaterial::from(image_handle.clone())))
+     Sprite { image: { image_handle.clone() } }
+-    Mesh2d(mesh_handle)
      LightOccluder2d { occluder_mask: image_handle }
  });
 ```
