@@ -1,48 +1,51 @@
 use bevy::{
-    asset::{embedded_asset, load_embedded_asset, AssetEventSystems},
+    asset::{AssetEventSystems, embedded_asset, load_embedded_asset},
     core_pipeline::FullscreenShader,
-    ecs::system::{lifetimeless::SRes, SystemParamItem},
+    ecs::system::{SystemParamItem, lifetimeless::SRes},
     extract::MainEntityHashSet,
-    math::FloatOrd,
+    math::{Affine3A, FloatOrd},
     mesh::{Mesh2d, MeshVertexBufferLayoutRef},
     platform::collections::{HashMap, HashSet},
     prelude::*,
     render::{
-        batching::no_gpu_preprocessing::batch_and_prepare_sorted_render_phase,
+        Extract, Render, RenderApp, RenderStartup, RenderSystems,
+        batching::{GetBatchData, no_gpu_preprocessing::batch_and_prepare_sorted_render_phase},
         camera::{DirtySpecializationSystems, DirtySpecializations, PendingQueues},
         extract_component::ExtractComponentPlugin,
-        mesh::RenderMesh,
-        render_asset::{prepare_assets, RenderAssets},
+        mesh::{
+            MeshMetadataFallbackBuffer, RenderMesh, RenderMeshBufferInfo,
+            allocator::{ElementClass, MeshAllocationKey, MeshAllocator},
+        },
+        render_asset::{RenderAssets, prepare_assets},
         render_phase::{
             AddRenderCommand, DrawFunctions, PhaseItem, PhaseItemExtraIndex, RenderCommand,
             RenderCommandResult, SetItemPipeline, TrackedRenderPass, ViewSortedRenderPhases,
         },
         render_resource::{
-            binding_types::{sampler, texture_2d, uniform_buffer},
             BindGroup, BindGroupEntries, BindGroupLayoutDescriptor, BindGroupLayoutEntries,
             CachedRenderPipelineId, ColorTargetState, ColorWrites, FragmentState, PipelineCache,
             RenderPipelineDescriptor, SamplerBindingType, SamplerDescriptor, ShaderStages,
             SpecializedMeshPipeline, SpecializedMeshPipelineError, SpecializedMeshPipelines,
             TextureFormat, TextureSampleType,
+            binding_types::{sampler, texture_2d, uniform_buffer},
         },
         renderer::RenderDevice,
         sync_world::{MainEntity, MainEntityHashMap},
         texture::{FallbackImage, GpuImage},
         view::{ExtractedView, RenderVisibleEntities, RetainedViewEntity},
-        Extract, Render, RenderApp, RenderStartup, RenderSystems,
     },
+    sprite::Anchor,
     sprite_render::{
-        extract_2d_meshes, init_mesh_2d_pipeline, DrawMesh2d, EntitiesNeedingSpecialization,
-        Mesh2dPipeline, Mesh2dPipelineKey, Mesh2dTransforms, MeshFlags, RenderMaterial2dInstances,
-        RenderMesh2dInstance, RenderMesh2dInstances, SetMesh2dBindGroup, SetMesh2dViewBindGroup,
-        ViewKeyCache,
+        EntitiesNeedingSpecialization, Mesh2dBindGroup, Mesh2dPipeline, Mesh2dPipelineKey,
+        Mesh2dTransforms, Mesh2dUniform, MeshFlags, SetMesh2dViewBindGroup, ViewKeyCache,
+        init_mesh_2d_pipeline,
     },
     utils::Parallel,
 };
 
 use crate::{
     occlusion::LightOccluder2d,
-    render::{extract_light2d_phases, VoronoiPhase},
+    render::{VoronoiPhase, extract_light2d_phases},
 };
 
 pub struct Voronoi2dPlugin;
@@ -66,7 +69,7 @@ impl Plugin for Voronoi2dPlugin {
         render_app
             .init_resource::<SpecializedMeshPipelines<MaskPipeline>>()
             .init_resource::<SpecializedMaskPipelineCache>()
-            .init_resource::<RenderVoronoiMaterials>()
+            .init_resource::<RenderOccluderInstances>()
             .init_resource::<MaskMaterialBindGroups>()
             .init_resource::<DrawFunctions<VoronoiPhase>>()
             .init_resource::<PendingMaskQueues>()
@@ -74,16 +77,13 @@ impl Plugin for Voronoi2dPlugin {
             .add_systems(
                 ExtractSchedule,
                 (
-                    extract_material_less_occluder_meshes.after(extract_2d_meshes),
-                    (
-                        extract_occluder_specialization
-                            .in_set(DirtySpecializationSystems::CheckForChanges),
-                        extract_occluder_specializations_removed
-                            .in_set(DirtySpecializationSystems::CheckForRemovals),
-                        extract_voronoi_materials,
-                    )
-                        .after(extract_light2d_phases),
-                ),
+                    extract_occluder_specialization
+                        .in_set(DirtySpecializationSystems::CheckForChanges),
+                    extract_occluder_specializations_removed
+                        .in_set(DirtySpecializationSystems::CheckForRemovals),
+                    extract_voronoi_occluders,
+                )
+                    .after(extract_light2d_phases),
             )
             .add_systems(
                 RenderStartup,
@@ -103,11 +103,24 @@ impl Plugin for Voronoi2dPlugin {
                     queue_mask_meshes
                         .in_set(RenderSystems::QueueMeshes)
                         .after(prepare_assets::<RenderMesh>),
-                    batch_and_prepare_sorted_render_phase::<VoronoiPhase, Mesh2dPipeline>
+                    batch_and_prepare_sorted_render_phase::<VoronoiPhase, MaskPipeline>
                         .in_set(RenderSystems::PrepareResources),
                     prepare_mask_material_bind_groups.in_set(RenderSystems::PrepareBindGroups),
                 ),
             );
+    }
+
+    fn finish(&self, app: &mut App) {
+        let quad_mesh = app
+            .world_mut()
+            .resource_mut::<Assets<Mesh>>()
+            .add(Rectangle::default());
+        let quad_id = quad_mesh.id();
+        app.insert_resource(OccluderQuadMeshHandle(quad_mesh));
+
+        if let Some(render_app) = app.get_sub_app_mut(RenderApp) {
+            render_app.insert_resource(OccluderQuadMesh(quad_id));
+        }
     }
 }
 
@@ -120,6 +133,8 @@ pub fn check_occluders_needing_specialization(
                 AssetChanged<Mesh2d>,
                 Changed<LightOccluder2d>,
                 AssetChanged<LightOccluder2d>,
+                Changed<Sprite>,
+                Changed<Anchor>,
                 Changed<GlobalTransform>,
             )>,
             With<LightOccluder2d>,
@@ -128,6 +143,7 @@ pub fn check_occluders_needing_specialization(
     mut par_local: Local<Parallel<Vec<Entity>>>,
     mut entities_needing_specialization: ResMut<EntitiesNeedingSpecialization<LightOccluder2d>>,
     mut removed_mesh_2d_components: RemovedComponents<Mesh2d>,
+    mut removed_sprite_components: RemovedComponents<Sprite>,
     mut removed_mask_components: RemovedComponents<LightOccluder2d>,
 ) {
     entities_needing_specialization.changed.clear();
@@ -141,6 +157,7 @@ pub fn check_occluders_needing_specialization(
 
     for entity in removed_mesh_2d_components
         .read()
+        .chain(removed_sprite_components.read())
         .chain(removed_mask_components.read())
     {
         entities_needing_specialization.removed.push(entity);
@@ -166,43 +183,6 @@ pub fn prepare_pending_mask_queues(
     pending_mask_queues.expire_stale_views(&all_views);
 }
 
-pub fn extract_material_less_occluder_meshes(
-    mut render_mesh_instances: ResMut<RenderMesh2dInstances>,
-    render_material_instances: Res<RenderMaterial2dInstances>,
-    query: Extract<
-        Query<(Entity, &ViewVisibility, &GlobalTransform, &Mesh2d), With<LightOccluder2d>>,
-    >,
-) {
-    for (entity, view_visibility, transform, mesh) in &query {
-        let main_entity = MainEntity::from(entity);
-        if render_material_instances.contains_key(&main_entity) {
-            continue;
-        }
-
-        if !view_visibility.get() {
-            render_mesh_instances.remove(&main_entity);
-            continue;
-        }
-
-        render_mesh_instances.insert(
-            main_entity,
-            RenderMesh2dInstance {
-                transforms: Mesh2dTransforms {
-                    world_from_local: transform.affine().into(),
-                    flags: MeshFlags::empty().bits(),
-                },
-                material_bindings_index: default(),
-                mesh_asset_id: mesh.id(),
-                automatic_batching: false,
-                tag: 0,
-            },
-        );
-    }
-}
-
-/// Drains entities that need their specializations updated from the main-world
-/// [`EntitiesNeedingSpecialization`] resource into the render-world
-/// [`DirtySpecializations`] table.
 pub fn extract_occluder_specialization(
     entities_needing_specialization: Extract<Res<EntitiesNeedingSpecialization<LightOccluder2d>>>,
     mut dirty_specializations: ResMut<DirtySpecializations>,
@@ -227,19 +207,99 @@ pub fn extract_occluder_specializations_removed(
     }
 }
 
+pub struct RenderOccluderInstance {
+    pub transforms: Mesh2dTransforms,
+    pub mesh_asset_id: AssetId<Mesh>,
+    pub alpha_mask: AssetId<Image>,
+}
+
 #[derive(Resource, Deref, DerefMut, Default)]
-pub struct RenderVoronoiMaterials(MainEntityHashMap<AssetId<Image>>);
+pub struct RenderOccluderInstances(MainEntityHashMap<RenderOccluderInstance>);
 
-fn extract_voronoi_materials(
-    mut render_voronoi_instances: ResMut<RenderVoronoiMaterials>,
-    query: Extract<Query<(Entity, &ViewVisibility, &LightOccluder2d), With<Mesh2d>>>,
+fn sprite_world_size(
+    sprite: &Sprite,
+    images: &Assets<Image>,
+    atlas_layouts: &Assets<TextureAtlasLayout>,
+) -> Option<Vec2> {
+    if let Some(custom_size) = sprite.custom_size {
+        return Some(custom_size);
+    }
+
+    if let Some(rect) = sprite.rect {
+        return Some(rect.size());
+    }
+
+    if let Some(atlas) = &sprite.texture_atlas
+        && let Some(layout) = atlas_layouts.get(&atlas.layout)
+        && let Some(rect) = layout.textures.get(atlas.index)
+    {
+        return Some(rect.size().as_vec2());
+    }
+
+    images.get(&sprite.image).map(Image::size_f32)
+}
+
+#[derive(Resource)]
+struct OccluderQuadMeshHandle(#[expect(dead_code)] Handle<Mesh>);
+
+#[derive(Resource, Deref)]
+struct OccluderQuadMesh(AssetId<Mesh>);
+
+fn extract_voronoi_occluders(
+    mut render_occluders: ResMut<RenderOccluderInstances>,
+    occluder_quad: Res<OccluderQuadMesh>,
+    images: Extract<Res<Assets<Image>>>,
+    atlas_layouts: Extract<Res<Assets<TextureAtlasLayout>>>,
+    query: Extract<
+        Query<(
+            Entity,
+            &ViewVisibility,
+            &GlobalTransform,
+            &LightOccluder2d,
+            Option<&Mesh2d>,
+            Option<(&Sprite, Option<&Anchor>)>,
+        )>,
+    >,
 ) {
-    render_voronoi_instances.clear();
+    render_occluders.clear();
 
-    for (entity, view_visibility, material) in &query {
-        if view_visibility.get() {
-            render_voronoi_instances.insert(entity.into(), material.into());
+    for (entity, view_visibility, transform, occluder, mesh_opt, sprite_opt) in &query {
+        if !view_visibility.get() {
+            continue;
         }
+
+        let (mesh_asset_id, world_from_local) = if let Some((sprite, anchor)) = sprite_opt {
+            // Non-zero fallback while the image is loading avoids NaN in inverse_transpose_3x3().
+            let size =
+                sprite_world_size(sprite, &images, &atlas_layouts).unwrap_or(Vec2::splat(1e-6));
+            let anchor_vec = anchor.map_or(Vec2::ZERO, Anchor::as_vec);
+            let flip_scale = Vec2::new(
+                if sprite.flip_x { -1.0 } else { 1.0 },
+                if sprite.flip_y { -1.0 } else { 1.0 },
+            );
+            let local_affine = Affine3A::from_scale_rotation_translation(
+                (size * flip_scale).extend(1.0),
+                Quat::IDENTITY,
+                (-anchor_vec * size).extend(0.0),
+            );
+            (**occluder_quad, transform.affine() * local_affine)
+        } else if let Some(mesh) = mesh_opt {
+            (mesh.id(), transform.affine())
+        } else {
+            continue;
+        };
+
+        render_occluders.insert(
+            entity.into(),
+            RenderOccluderInstance {
+                transforms: Mesh2dTransforms {
+                    world_from_local: world_from_local.into(),
+                    flags: MeshFlags::empty().bits(),
+                },
+                mesh_asset_id,
+                alpha_mask: occluder.into(),
+            },
+        );
     }
 }
 
@@ -258,7 +318,9 @@ impl SpecializedMeshPipeline for MaskPipeline {
         key: Self::Key,
         layout: &MeshVertexBufferLayoutRef,
     ) -> Result<RenderPipelineDescriptor, SpecializedMeshPipelineError> {
-        let descriptor = self.mesh_pipeline.specialize(key, layout)?;
+        let mut descriptor = self.mesh_pipeline.specialize(key, layout)?;
+        // Disable backface culling so flipped sprites (negative scale) still render.
+        descriptor.primitive.cull_mode = None;
 
         let mut mesh_layout = descriptor.layout.clone();
         mesh_layout.push(self.material_layout.clone());
@@ -281,6 +343,35 @@ impl SpecializedMeshPipeline for MaskPipeline {
             multisample: Default::default(),
             ..descriptor
         })
+    }
+}
+
+impl GetBatchData for MaskPipeline {
+    type Param = (SRes<RenderOccluderInstances>, SRes<MeshAllocator>);
+    type BatchCompareData = ();
+    type BatchSetCompareData = ();
+    type BufferData = Mesh2dUniform;
+
+    fn get_batch_data(
+        (occluder_instances, mesh_allocator): &SystemParamItem<Self::Param>,
+        (_entity, main_entity): (Entity, MainEntity),
+    ) -> Option<(
+        Self::BufferData,
+        Option<(Self::BatchSetCompareData, Self::BatchCompareData)>,
+    )> {
+        let instance = occluder_instances.get(&main_entity)?;
+        let metadata_index = mesh_allocator
+            .mesh_metadata_slice(&instance.mesh_asset_id)
+            .map(|slice| slice.range.start);
+        Some((
+            Mesh2dUniform::from_components(
+                &instance.transforms,
+                Default::default(),
+                0,
+                metadata_index,
+            ),
+            None,
+        ))
     }
 }
 
@@ -313,31 +404,25 @@ pub struct SpecializedMaskPipelineCache(
 pub fn specialize_mask_meshes(
     render_meshes: Res<RenderAssets<RenderMesh>>,
     pipeline_cache: Res<PipelineCache>,
-    mut render_mesh_instances: ResMut<RenderMesh2dInstances>,
     mut mask_pipelines: ResMut<SpecializedMeshPipelines<MaskPipeline>>,
     mask_pipeline: Res<MaskPipeline>,
     view_key_cache: Res<ViewKeyCache>,
     views: Query<(&MainEntity, &ExtractedView, &RenderVisibleEntities)>,
-    render_material_instances: Res<RenderVoronoiMaterials>,
+    render_occluders: Res<RenderOccluderInstances>,
     dirty_specializations: Res<DirtySpecializations>,
     mut pending_mask_queues: ResMut<PendingMaskQueues>,
     mut specialized_material_pipeline_cache: ResMut<SpecializedMaskPipelineCache>,
 ) {
-    if render_material_instances.is_empty() {
+    if render_occluders.is_empty() {
         return;
     }
 
     for (view_entity, view, visible_entities) in &views {
-        let Some(views_key) = view_key_cache.get(view_entity) else {
-            continue;
-        };
-        let view_key = *views_key;
-
         let view_specialized_material_pipeline_cache = specialized_material_pipeline_cache
             .entry(view.retained_view_entity)
             .or_default();
 
-        let Some(visible_entities) = visible_entities.get::<Mesh2d>() else {
+        let Some(visible_entities) = visible_entities.get::<LightOccluder2d>() else {
             continue;
         };
 
@@ -357,6 +442,23 @@ pub fn specialize_mask_meshes(
             continue;
         };
 
+        let Some(views_key) = view_key_cache.get(view_entity) else {
+            // Defer dirty occluders until ViewKeyCache is populated for this view.
+            for (render_entity, visible_entity) in dirty_specializations.iter_to_specialize(
+                view.retained_view_entity,
+                visible_entities,
+                &view_pending_mask_queues.prev_frame,
+            ) {
+                if render_occluders.contains_key(visible_entity) {
+                    view_pending_mask_queues
+                        .current_frame
+                        .insert((*render_entity, *visible_entity));
+                }
+            }
+            continue;
+        };
+        let view_key = *views_key;
+
         // Now process all occluder meshes that need to be re-specialized.
         for (render_entity, visible_entity) in dirty_specializations.iter_to_specialize(
             view.retained_view_entity,
@@ -367,15 +469,12 @@ pub fn specialize_mask_meshes(
                 continue;
             }
 
-            if !render_material_instances.contains_key(visible_entity) {
+            let Some(occluder_instance) = render_occluders.get(visible_entity) else {
                 // Entity doesn't have a light occluder. Skip it.
                 continue;
-            }
-
-            let Some(mesh_instance) = render_mesh_instances.get_mut(visible_entity) else {
-                continue;
             };
-            let Some(mesh) = render_meshes.get(mesh_instance.mesh_asset_id) else {
+
+            let Some(mesh) = render_meshes.get(occluder_instance.mesh_asset_id) else {
                 // We couldn't fetch the mesh, probably because it hasn't been
                 // loaded yet. Add the entity to the list of pending mask meshes
                 // and bail.
@@ -405,16 +504,15 @@ pub fn specialize_mask_meshes(
 pub fn queue_mask_meshes(
     mask_draw_functions: Res<DrawFunctions<VoronoiPhase>>,
     render_meshes: Res<RenderAssets<RenderMesh>>,
-    render_mesh_instances: Res<RenderMesh2dInstances>,
     mut mask_render_phase: ResMut<ViewSortedRenderPhases<VoronoiPhase>>,
     views: Query<(&ExtractedView, &RenderVisibleEntities)>,
-    render_material_instances: Res<RenderVoronoiMaterials>,
+    render_occluders: Res<RenderOccluderInstances>,
     dirty_specializations: Res<DirtySpecializations>,
     mut pending_mask_queues: ResMut<PendingMaskQueues>,
-    specialized_material_pipeline_cache: ResMut<SpecializedMaskPipelineCache>,
+    specialized_material_pipeline_cache: Res<SpecializedMaskPipelineCache>,
     mut mesh_instances_queued_this_iteration_scratch_space: Local<MainEntityHashSet>,
 ) {
-    if render_material_instances.is_empty() {
+    if render_occluders.is_empty() {
         return;
     }
 
@@ -429,7 +527,7 @@ pub fn queue_mask_meshes(
             continue;
         };
 
-        let Some(visible_entities) = visible_entities.get::<Mesh2d>() else {
+        let Some(visible_entities) = visible_entities.get::<LightOccluder2d>() else {
             continue;
         };
 
@@ -474,14 +572,10 @@ pub fn queue_mask_meshes(
                 continue;
             };
 
-            if !render_material_instances.contains_key(visible_entity) {
-                continue;
-            }
-
-            let Some(mesh_instance) = render_mesh_instances.get(visible_entity) else {
+            let Some(occluder_instance) = render_occluders.get(visible_entity) else {
                 continue;
             };
-            let Some(mesh) = render_meshes.get(mesh_instance.mesh_asset_id) else {
+            let Some(mesh) = render_meshes.get(occluder_instance.mesh_asset_id) else {
                 // We couldn't fetch the mesh, probably because it hasn't been
                 // loaded yet. Add the entity to the list of pending mask meshes
                 // and bail.
@@ -502,7 +596,7 @@ pub fn queue_mask_meshes(
             // render entity so that `DirtySpecializations`-driven dequeues (which
             // only track main-world entities) match the stored item key.
             mask_phase.add_retained(VoronoiPhase {
-                sort_key: FloatOrd(mesh_instance.transforms.world_from_local.translation.z),
+                sort_key: FloatOrd(occluder_instance.transforms.world_from_local.translation.z),
                 pipeline: pipeline_id,
                 draw_function: draw_mask_mesh,
                 entity: (Entity::PLACEHOLDER, *visible_entity),
@@ -522,15 +616,15 @@ pub fn prepare_mask_material_bind_groups(
     pipeline: Res<MaskPipeline>,
     images: Res<RenderAssets<GpuImage>>,
     fallback_image: Res<FallbackImage>,
-    voronoi_materials: Res<RenderVoronoiMaterials>,
+    render_occluders: Res<RenderOccluderInstances>,
     pipeline_cache: Res<PipelineCache>,
     mut bind_groups: ResMut<MaskMaterialBindGroups>,
 ) {
     // Only update bind groups for entities that have changed or are new
-    bind_groups.retain(|entity, _| voronoi_materials.contains_key(entity));
+    bind_groups.retain(|entity, _| render_occluders.contains_key(entity));
 
-    for (entity, alpha_mask) in voronoi_materials.iter() {
-        let alpha_mask_image = if let Some(image) = images.get(*alpha_mask) {
+    for (entity, instance) in render_occluders.iter() {
+        let alpha_mask_image = if let Some(image) = images.get(instance.alpha_mask) {
             image
         } else {
             &fallback_image.d2
@@ -548,10 +642,65 @@ pub fn prepare_mask_material_bind_groups(
 pub type DrawMaskMesh = (
     SetItemPipeline,
     SetMesh2dViewBindGroup<0>,
-    SetMesh2dBindGroup<1>,
+    SetOccluderMesh2dBindGroup<1>,
     SetMaskMaterialBindGroup<2>,
-    DrawMesh2d,
+    DrawOccluderMesh,
 );
+
+pub struct SetOccluderMesh2dBindGroup<const I: usize>;
+impl<P: PhaseItem, const I: usize> RenderCommand<P> for SetOccluderMesh2dBindGroup<I> {
+    type Param = (
+        SRes<Mesh2dBindGroup>,
+        SRes<RenderOccluderInstances>,
+        SRes<MeshAllocator>,
+        SRes<MeshMetadataFallbackBuffer>,
+    );
+    type ViewQuery = ();
+    type ItemQuery = ();
+
+    #[inline]
+    fn render<'w>(
+        item: &P,
+        _view: (),
+        _item_query: Option<()>,
+        (mesh2d_bind_group, occluder_instances, mesh_allocator, metadata_fallback_buffer): SystemParamItem<'w, '_, Self::Param>,
+        pass: &mut TrackedRenderPass<'w>,
+    ) -> RenderCommandResult {
+        let mesh2d_bind_group = mesh2d_bind_group.into_inner();
+        let occluder_instances = occluder_instances.into_inner();
+        let mesh_allocator = mesh_allocator.into_inner();
+        let metadata_fallback_buffer = metadata_fallback_buffer.into_inner();
+
+        let Some(occluder_instance) = occluder_instances.get(&item.main_entity()) else {
+            return RenderCommandResult::Skip;
+        };
+
+        let metadata_slab_id = mesh_allocator
+            .key_to_slab
+            .get(&MeshAllocationKey::new(
+                occluder_instance.mesh_asset_id,
+                ElementClass::Metadata,
+            ))
+            .cloned()
+            .unwrap_or(metadata_fallback_buffer.slab_id);
+
+        let Some(bind_group) = mesh2d_bind_group.value.get(&metadata_slab_id) else {
+            return RenderCommandResult::Failure(
+                "The mesh2d bind group wasn't set in the render phase.",
+            );
+        };
+
+        let mut dynamic_offsets: [u32; 1] = Default::default();
+        let mut offset_count = 0;
+        if let PhaseItemExtraIndex::DynamicOffset(dynamic_offset) = item.extra_index() {
+            dynamic_offsets[offset_count] = dynamic_offset;
+            offset_count += 1;
+        }
+
+        pass.set_bind_group(I, bind_group, &dynamic_offsets[..offset_count]);
+        RenderCommandResult::Success
+    }
+}
 
 pub struct SetMaskMaterialBindGroup<const I: usize>;
 impl<P: PhaseItem, const I: usize> RenderCommand<P> for SetMaskMaterialBindGroup<I> {
@@ -572,6 +721,70 @@ impl<P: PhaseItem, const I: usize> RenderCommand<P> for SetMaskMaterialBindGroup
             return RenderCommandResult::Skip;
         };
         pass.set_bind_group(I, bind_group, &[]);
+        RenderCommandResult::Success
+    }
+}
+
+pub struct DrawOccluderMesh;
+impl<P: PhaseItem> RenderCommand<P> for DrawOccluderMesh {
+    type Param = (
+        SRes<RenderAssets<RenderMesh>>,
+        SRes<RenderOccluderInstances>,
+        SRes<MeshAllocator>,
+    );
+    type ViewQuery = ();
+    type ItemQuery = ();
+
+    #[inline]
+    fn render<'w>(
+        item: &P,
+        _view: (),
+        _item_query: Option<()>,
+        (meshes, occluder_instances, mesh_allocator): SystemParamItem<'w, '_, Self::Param>,
+        pass: &mut TrackedRenderPass<'w>,
+    ) -> RenderCommandResult {
+        let meshes = meshes.into_inner();
+        let occluder_instances = occluder_instances.into_inner();
+        let mesh_allocator = mesh_allocator.into_inner();
+
+        let Some(occluder_instance) = occluder_instances.get(&item.main_entity()) else {
+            return RenderCommandResult::Skip;
+        };
+        let Some(gpu_mesh) = meshes.get(occluder_instance.mesh_asset_id) else {
+            return RenderCommandResult::Skip;
+        };
+        let Some(vertex_buffer_slice) =
+            mesh_allocator.mesh_vertex_slice(&occluder_instance.mesh_asset_id)
+        else {
+            return RenderCommandResult::Skip;
+        };
+
+        pass.set_vertex_buffer(0, vertex_buffer_slice.buffer.slice(..));
+
+        let batch_range = item.batch_range();
+        match &gpu_mesh.buffer_info {
+            RenderMeshBufferInfo::Indexed {
+                index_format,
+                count,
+            } => {
+                let Some(index_buffer_slice) =
+                    mesh_allocator.mesh_index_slice(&occluder_instance.mesh_asset_id)
+                else {
+                    return RenderCommandResult::Skip;
+                };
+
+                pass.set_index_buffer(index_buffer_slice.buffer.slice(..), *index_format);
+                pass.draw_indexed(
+                    index_buffer_slice.range.start..(index_buffer_slice.range.start + count),
+                    vertex_buffer_slice.range.start as i32,
+                    batch_range.clone(),
+                );
+            }
+            RenderMeshBufferInfo::NonIndexed => {
+                pass.draw(vertex_buffer_slice.range, batch_range.clone());
+            }
+        }
+
         RenderCommandResult::Success
     }
 }
