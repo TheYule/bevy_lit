@@ -1,5 +1,5 @@
 import bevy_lit::{
-    light2d_common::{VertexOutput, attenuation, get_sdf, raymarch, settings, view},
+    light2d_common::{VertexOutput, get_sdf, raymarch, settings, view},
     view_transformations::frag_to_world
 };
 
@@ -39,7 +39,7 @@ fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
     }
 
     if settings.edge_intensity > 0.0 && sdf > 0.0 {
-        let edge_intensity = 1.0 / sdf * settings.edge_intensity;
+        let edge_intensity = 1.0 / max(sdf, 1.0) * settings.edge_intensity;
         light_contrib += light_contrib * edge_intensity * 1.0;
     }
 

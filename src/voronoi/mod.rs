@@ -11,7 +11,6 @@ use bevy::{
         Extract, Render, RenderApp, RenderStartup, RenderSystems,
         batching::{GetBatchData, no_gpu_preprocessing::batch_and_prepare_sorted_render_phase},
         camera::{DirtySpecializationSystems, DirtySpecializations, PendingQueues},
-        extract_component::ExtractComponentPlugin,
         mesh::{
             MeshMetadataFallbackBuffer, RenderMesh, RenderMeshBufferInfo,
             allocator::{ElementClass, MeshAllocationKey, MeshAllocator},
@@ -23,13 +22,13 @@ use bevy::{
         },
         render_resource::{
             BindGroup, BindGroupEntries, BindGroupLayoutDescriptor, BindGroupLayoutEntries,
-            CachedRenderPipelineId, ColorTargetState, ColorWrites, FragmentState, PipelineCache,
-            RenderPipelineDescriptor, SamplerBindingType, SamplerDescriptor, ShaderStages,
-            SpecializedMeshPipeline, SpecializedMeshPipelineError, SpecializedMeshPipelines,
-            TextureFormat, TextureSampleType,
+            CachedRenderPipelineId, ColorTargetState, ColorWrites, DynamicUniformBuffer,
+            FragmentState, PipelineCache, RenderPipelineDescriptor, SamplerBindingType,
+            ShaderStages, SpecializedMeshPipeline, SpecializedMeshPipelineError,
+            SpecializedMeshPipelines, TextureFormat, TextureSampleType,
             binding_types::{sampler, texture_2d, uniform_buffer},
         },
-        renderer::RenderDevice,
+        renderer::{RenderDevice, RenderQueue},
         sync_world::{MainEntity, MainEntityHashMap},
         texture::{FallbackImage, GpuImage},
         view::{ExtractedView, RenderVisibleEntities, RetainedViewEntity},
@@ -45,7 +44,10 @@ use bevy::{
 
 use crate::{
     occlusion::LightOccluder2d,
-    render::{VoronoiPhase, extract_light2d_phases},
+    render::{
+        Lighting2dRenderResources, VoronoiPhase, VoronoiTextures, extract_light2d_phases,
+        prepare_lighting_textures,
+    },
 };
 
 pub struct Voronoi2dPlugin;
@@ -55,8 +57,7 @@ impl Plugin for Voronoi2dPlugin {
         embedded_asset!(app, "flood_seed.wesl");
         embedded_asset!(app, "flood.wesl");
 
-        app.add_plugins(ExtractComponentPlugin::<LightOccluder2d>::default())
-            .init_resource::<EntitiesNeedingSpecialization<LightOccluder2d>>()
+        app.init_resource::<EntitiesNeedingSpecialization<LightOccluder2d>>()
             .add_systems(
                 PostUpdate,
                 check_occluders_needing_specialization.after(AssetEventSystems),
@@ -73,6 +74,7 @@ impl Plugin for Voronoi2dPlugin {
             .init_resource::<MaskMaterialBindGroups>()
             .init_resource::<DrawFunctions<VoronoiPhase>>()
             .init_resource::<PendingMaskQueues>()
+            .init_resource::<FloodStepUniforms>()
             .add_render_command::<VoronoiPhase, DrawMaskMesh>()
             .add_systems(
                 ExtractSchedule,
@@ -106,6 +108,9 @@ impl Plugin for Voronoi2dPlugin {
                     batch_and_prepare_sorted_render_phase::<VoronoiPhase, MaskPipeline>
                         .in_set(RenderSystems::PrepareResources),
                     prepare_mask_material_bind_groups.in_set(RenderSystems::PrepareBindGroups),
+                    prepare_flood_step_uniforms
+                        .in_set(RenderSystems::PrepareResources)
+                        .after(prepare_lighting_textures),
                 ),
             );
     }
@@ -134,8 +139,6 @@ pub fn check_occluders_needing_specialization(
                 Changed<LightOccluder2d>,
                 AssetChanged<LightOccluder2d>,
                 Changed<Sprite>,
-                Changed<Anchor>,
-                Changed<GlobalTransform>,
             )>,
             With<LightOccluder2d>,
         ),
@@ -609,11 +612,12 @@ pub fn queue_mask_meshes(
 }
 
 #[derive(Resource, Deref, DerefMut, Default)]
-pub struct MaskMaterialBindGroups(MainEntityHashMap<BindGroup>);
+pub struct MaskMaterialBindGroups(HashMap<AssetId<Image>, BindGroup>);
 
 pub fn prepare_mask_material_bind_groups(
     render_device: Res<RenderDevice>,
     pipeline: Res<MaskPipeline>,
+    render_resources: Res<Lighting2dRenderResources>,
     images: Res<RenderAssets<GpuImage>>,
     fallback_image: Res<FallbackImage>,
     render_occluders: Res<RenderOccluderInstances>,
@@ -621,21 +625,24 @@ pub fn prepare_mask_material_bind_groups(
     mut bind_groups: ResMut<MaskMaterialBindGroups>,
 ) {
     // Only update bind groups for entities that have changed or are new
-    bind_groups.retain(|entity, _| render_occluders.contains_key(entity));
+    bind_groups.clear();
+    let layout = pipeline_cache.get_bind_group_layout(&pipeline.material_layout);
 
-    for (entity, instance) in render_occluders.iter() {
-        let alpha_mask_image = if let Some(image) = images.get(instance.alpha_mask) {
-            image
-        } else {
-            &fallback_image.d2
-        };
-        let sampler = render_device.create_sampler(&SamplerDescriptor::default());
-        let bind_group = render_device.create_bind_group(
-            "mask_material_bind_group",
-            &pipeline_cache.get_bind_group_layout(&pipeline.material_layout),
-            &BindGroupEntries::sequential((&alpha_mask_image.texture_view, &sampler)),
-        );
-        bind_groups.insert(*entity, bind_group);
+    for instance in render_occluders.values() {
+        bind_groups.entry(instance.alpha_mask).or_insert_with(|| {
+            let alpha_mask_image = images
+                .get(instance.alpha_mask)
+                .unwrap_or(&fallback_image.d2);
+
+            render_device.create_bind_group(
+                "mask_material_bind_group",
+                &layout,
+                &BindGroupEntries::sequential((
+                    &alpha_mask_image.texture_view,
+                    &render_resources.sampler,
+                )),
+            )
+        });
     }
 }
 
@@ -704,7 +711,7 @@ impl<P: PhaseItem, const I: usize> RenderCommand<P> for SetOccluderMesh2dBindGro
 
 pub struct SetMaskMaterialBindGroup<const I: usize>;
 impl<P: PhaseItem, const I: usize> RenderCommand<P> for SetMaskMaterialBindGroup<I> {
-    type Param = SRes<MaskMaterialBindGroups>;
+    type Param = (SRes<MaskMaterialBindGroups>, SRes<RenderOccluderInstances>);
     type ViewQuery = ();
     type ItemQuery = ();
 
@@ -713,11 +720,13 @@ impl<P: PhaseItem, const I: usize> RenderCommand<P> for SetMaskMaterialBindGroup
         item: &P,
         _view: (),
         _item_query: Option<()>,
-        bind_groups: SystemParamItem<'w, '_, Self::Param>,
+        (bind_groups, occluder_instances): SystemParamItem<'w, '_, Self::Param>,
         pass: &mut TrackedRenderPass<'w>,
     ) -> RenderCommandResult {
-        let bind_groups = bind_groups.into_inner();
-        let Some(bind_group) = bind_groups.get(&item.main_entity()) else {
+        let Some(instance) = occluder_instances.into_inner().get(&item.main_entity()) else {
+            return RenderCommandResult::Skip;
+        };
+        let Some(bind_group) = bind_groups.into_inner().get(&instance.alpha_mask) else {
             return RenderCommandResult::Skip;
         };
         pass.set_bind_group(I, bind_group, &[]);
@@ -841,7 +850,7 @@ pub fn init_flood_pipeline(
             (
                 texture_2d(TextureSampleType::Float { filterable: true }),
                 sampler(SamplerBindingType::Filtering),
-                uniform_buffer::<UVec2>(false),
+                uniform_buffer::<UVec2>(true),
             ),
         ),
     );
@@ -870,4 +879,48 @@ pub fn init_flood_pipeline(
         layout,
         pipeline,
     });
+}
+
+#[derive(Resource, Default)]
+pub struct FloodStepUniforms {
+    pub buffer: DynamicUniformBuffer<UVec2>,
+    pub view_offsets: HashMap<RetainedViewEntity, Vec<u32>>,
+}
+
+pub fn prepare_flood_step_uniforms(
+    render_device: Res<RenderDevice>,
+    render_queue: Res<RenderQueue>,
+    voronoi_textures: Res<VoronoiTextures>,
+    mut flood_steps: ResMut<FloodStepUniforms>,
+) {
+    flood_steps.buffer.clear();
+    flood_steps.view_offsets.clear();
+
+    for (&retained_view, voronoi_tex) in voronoi_textures.iter() {
+        let size = voronoi_tex.input().texture.size();
+        let width = size.width.max(1);
+        let height = size.height.max(1);
+        let max_dim = width.max(height);
+
+        let mut offsets = Vec::new();
+        let mut step = max_dim / 2;
+
+        while step >= 1 {
+            let x_step = (step * width) / max_dim;
+            let y_step = (step * height) / max_dim;
+            offsets.push(
+                flood_steps
+                    .buffer
+                    .push(&UVec2::new(x_step.max(1), y_step.max(1))),
+            );
+            step /= 2;
+        }
+
+        offsets.push(flood_steps.buffer.push(&UVec2::ONE));
+        flood_steps.view_offsets.insert(retained_view, offsets);
+    }
+
+    flood_steps
+        .buffer
+        .write_buffer(&render_device, &render_queue);
 }

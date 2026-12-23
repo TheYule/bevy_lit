@@ -22,6 +22,8 @@ bevy = { version = "0.20", default-features = false, features = [
 bytemuck = "1.25.0"
 fixedbitset = "0.5.7"
 indexmap = "2"
+# Important: this must match Bevy's wgpu version
+wgpu = { version = "30.0.2", default-features = false }
 
 [dev-dependencies]
 bevy = { version = "0.20", features = ["bevy_dev_tools", "render_dev_tools"] }

@@ -1,4 +1,4 @@
-use bevy::{prelude::*, shader::load_shader_library};
+use bevy::{asset::embedded_asset, prelude::*, shader::load_shader_library};
 
 use crate::{
     light::{
@@ -20,6 +20,7 @@ impl Plugin for Lighting2dPlugin {
         load_shader_library!(app, "light2d_common.wesl");
         load_shader_library!(app, "view_transformations.wesl");
         load_shader_library!(app, "settings_types.wesl");
+        embedded_asset!(app, "light/light_vertex.wesl");
 
         app.add_plugins((
             Light2dRenderPlugin,

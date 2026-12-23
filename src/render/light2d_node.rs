@@ -19,20 +19,15 @@ pub fn light2d_render_system(
     mut ctx: RenderContext,
 ) {
     let view_entity = view.entity();
-    let (camera, view) = view.into_inner();
+    let (_camera, view) = view.into_inner();
 
     let Some(light_phase) = light_phases.get(&view.retained_view_entity) else {
         return;
     };
 
-    if light_phase.items.is_empty() {
-        return;
-    }
-
-    let Some(mut lighting_texture) = world
+    let Some(lighting_texture) = world
         .resource::<LightingTextures>()
         .get(&view.retained_view_entity)
-        .cloned()
     else {
         return;
     };
@@ -48,13 +43,9 @@ pub fn light2d_render_system(
         ..default()
     });
 
-    if let Some(viewport) = camera.viewport.as_ref() {
-        pass.set_camera_viewport(viewport);
-    }
-
-    if let Err(err) = light_phase.render(&mut pass, world, view_entity) {
+    if !light_phase.items.is_empty()
+        && let Err(err) = light_phase.render(&mut pass, world, view_entity)
+    {
         error!("Error encountered while rendering the lighting phase {err:?}");
     }
-
-    lighting_texture.flip();
 }

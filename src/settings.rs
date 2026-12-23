@@ -1,9 +1,6 @@
 use bevy::{
     prelude::*,
-    render::{
-        extract_component::ExtractComponent, render_resource::ShaderType,
-        sync_world::SyncToRenderWorld, RenderApp,
-    },
+    render::{render_resource::ShaderType, sync_world::SyncToRenderWorld},
 };
 
 /// Represents ambient light in a 2D environment. This component belongs to a [`Camera2d`] entity.
@@ -76,9 +73,8 @@ impl Default for PenetrationSettings {
 
 /// Settings for 2D lighting. This component belongs to a [`Camera2d`] entity and is mandatory for
 /// lighting effects
-#[derive(Component, Clone, Reflect, ExtractComponent)]
-#[require(SyncToRenderWorld, AmbientLight2d)]
-#[extract_app(RenderApp)]
+#[derive(Component, Clone, Reflect)]
+#[require(AmbientLight2d)]
 pub struct Lighting2dSettings {
     /// Raymarch settings
     pub raymarch: RaymarchSettings,

@@ -1,7 +1,7 @@
 use std::{hash::Hash, marker::PhantomData};
 
 use bevy::{
-    asset::{embedded_asset, load_embedded_asset, AssetPath},
+    asset::{AssetPath, load_embedded_asset},
     camera::{
         primitives::Aabb,
         visibility::{NoFrustumCulling, VisibilitySystems},
@@ -10,8 +10,8 @@ use bevy::{
         entity::EntityHashMap,
         query::ROQueryItem,
         system::{
-            lifetimeless::{Read, SRes},
             StaticSystemParam, SystemParamItem,
+            lifetimeless::{Read, SRes},
         },
     },
     math::{Affine3A, FloatOrd},
@@ -19,6 +19,7 @@ use bevy::{
     platform::collections::HashMap,
     prelude::*,
     render::{
+        Extract, Render, RenderApp, RenderStartup, RenderSystems,
         extract_component::{ComponentUniforms, DynamicUniformIndex},
         material_bind_groups::FallbackBuffer,
         render_asset::RenderAssets,
@@ -27,22 +28,17 @@ use bevy::{
             RenderCommandResult, SetItemPipeline, TrackedRenderPass, ViewSortedRenderPhases,
         },
         render_resource::{
-            binding_types::{sampler, texture_2d, uniform_buffer},
-            AsBindGroup, BindGroup, BindGroupEntries, BindGroupLayoutDescriptor,
-            BindGroupLayoutEntries, BlendComponent, BlendFactor, BlendOperation, BlendState,
-            BufferUsages, ColorTargetState, ColorWrites, FragmentState, IndexFormat, PipelineCache,
-            PreparedBindGroup, RawBufferVec, RenderPipelineDescriptor, SamplerBindingType,
-            SamplerDescriptor, ShaderStages, SpecializedRenderPipeline, SpecializedRenderPipelines,
-            TextureFormat, TextureSampleType, VertexState, VertexStepMode,
+            AsBindGroup, BindGroup, BindGroupEntries, BindGroupLayoutDescriptor, BlendComponent,
+            BlendFactor, BlendOperation, BlendState, BufferUsages, ColorTargetState, ColorWrites,
+            FragmentState, IndexFormat, PipelineCache, PreparedBindGroup, RawBufferVec,
+            RenderPipelineDescriptor, SamplerDescriptor, SpecializedRenderPipeline,
+            SpecializedRenderPipelines, TextureFormat, VertexState, VertexStepMode,
         },
         renderer::{RenderDevice, RenderQueue},
         storage::GpuShaderBuffer,
         sync_world::{MainEntity, RenderEntity},
         texture::GpuImage,
-        view::{
-            ExtractedView, RenderVisibleEntities, ViewUniform, ViewUniformOffset, ViewUniforms,
-        },
-        Extract, Render, RenderApp, RenderStartup, RenderSystems,
+        view::{ExtractedView, RenderVisibleEntities, ViewUniformOffset, ViewUniforms},
     },
 };
 use bytemuck::{Pod, Zeroable};
@@ -50,7 +46,9 @@ use fixedbitset::FixedBitSet;
 
 use crate::{
     post_process::render::ExtractedLighting2dSettings,
-    render::{Light2dPhase, VoronoiTextures},
+    render::{
+        Light2dPhase, Lighting2dRenderResources, VoronoiTextures, init_lighting2d_render_resources,
+    },
 };
 
 /// A reference for the 2d light shader asset
@@ -122,8 +120,6 @@ pub struct CustomLight2dPlugin<L: Light2dMaterial>(PhantomData<L>);
 
 impl<L: Light2dMaterial> Plugin for CustomLight2dPlugin<L> {
     fn build(&self, app: &mut App) {
-        embedded_asset!(app, "light_vertex.wesl");
-
         app.add_systems(
             PostUpdate,
             calculate_bounds_2d::<L>.in_set(VisibilitySystems::CalculateBounds),
@@ -139,7 +135,10 @@ impl<L: Light2dMaterial> Plugin for CustomLight2dPlugin<L> {
             .init_resource::<Light2dMeta<L>>()
             .init_resource::<PreparedLight2dMaterialBindGroups<L>>()
             .add_systems(ExtractSchedule, extract_light2d_instances::<L>)
-            .add_systems(RenderStartup, init_light2d_pipeline::<L>)
+            .add_systems(
+                RenderStartup,
+                init_light2d_pipeline::<L>.after(init_lighting2d_render_resources),
+            )
             .add_systems(
                 Render,
                 (
@@ -195,6 +194,7 @@ pub fn init_light2d_pipeline<L: Light2dMaterial>(
     mut commands: Commands,
     render_device: Res<RenderDevice>,
     asset_server: Res<AssetServer>,
+    render_resources: Res<Lighting2dRenderResources>,
 ) {
     commands.insert_resource(Light2dPipeline::<L> {
         vertex_shader: load_embedded_asset!(asset_server.as_ref(), "light_vertex.wesl"),
@@ -202,20 +202,7 @@ pub fn init_light2d_pipeline<L: Light2dMaterial>(
             Light2dShaderRef::Handle(handle) => handle,
             Light2dShaderRef::Path(path) => asset_server.load(path),
         },
-        view_layout: BindGroupLayoutDescriptor::new(
-            "light2d_view_layout",
-            &BindGroupLayoutEntries::sequential(
-                ShaderStages::VERTEX_FRAGMENT,
-                (
-                    uniform_buffer::<ViewUniform>(true),
-                    uniform_buffer::<ExtractedLighting2dSettings>(true)
-                        .visibility(ShaderStages::FRAGMENT),
-                    texture_2d(TextureSampleType::Float { filterable: true })
-                        .visibility(ShaderStages::FRAGMENT),
-                    sampler(SamplerBindingType::Filtering).visibility(ShaderStages::FRAGMENT),
-                ),
-            ),
-        ),
+        view_layout: render_resources.light2d_view_layout.clone(),
         light_layout: L::bind_group_layout_descriptor(&render_device),
         marker: PhantomData,
     });
@@ -319,8 +306,6 @@ pub fn queue_light2d_instances<L: Light2dMaterial>(
 ) {
     let draw_light_function = draw_functions.read().id::<DrawLight2dMesh<L>>();
 
-    let mut index = 0;
-
     for (visible_entities, view) in &mut views {
         let Some(light2d_phase) = light2d_render_phases.get_mut(&view.retained_view_entity) else {
             continue;
@@ -344,21 +329,18 @@ pub fn queue_light2d_instances<L: Light2dMaterial>(
                 continue;
             }
 
-            let view_key = Light2dPipelineKey;
-
-            let pipeline = pipelines.specialize(&pipeline_cache, &light2d_pipeline, view_key);
+            let pipeline =
+                pipelines.specialize(&pipeline_cache, &light2d_pipeline, Light2dPipelineKey);
 
             light2d_phase.add_transient(Light2dPhase {
                 draw_function: draw_light_function,
                 pipeline,
                 entity: (*render_entity, *main_entity),
                 sort_key: FloatOrd(render_light.transform.translation().z),
-                batch_range: index..index + 1,
+                batch_range: 0..0,
                 extra_index: PhaseItemExtraIndex::None,
                 indexed: true,
             });
-
-            index += 1;
         }
     }
 }
@@ -468,6 +450,7 @@ pub struct PreparedLight2dMaterialBindGroups<L: Light2dMaterial> {
 pub fn prepare_light2d_buffers<L: Light2dMaterial>(
     render_device: Res<RenderDevice>,
     render_queue: Res<RenderQueue>,
+    light2d_pipeline: Res<Light2dPipeline<L>>,
     render_lights2d: Res<RenderLights2dInstances<L>>,
     render_images: Res<RenderAssets<GpuImage>>,
     pipeline_cache: Res<PipelineCache>,
@@ -481,23 +464,11 @@ pub fn prepare_light2d_buffers<L: Light2dMaterial>(
     let mut system_param = system_param.into_inner();
 
     light2d_meta.instance_buffer.clear();
+    light2d_bind_groups.clear();
 
     for (_retained_view, phase) in phases.iter_mut() {
-        for item_index in 0..phase.items.len() {
-            let item = &phase.items[item_index];
-
-            let Some(light) = render_lights2d.get(&(item.entity(), item.main_entity())) else {
-                continue;
-            };
-
-            let Ok(prepared_bind_group) = light.instance.as_bind_group(
-                &L::bind_group_layout_descriptor(&render_device),
-                &render_device,
-                &pipeline_cache,
-                &fallback_buffer,
-                &shader_buffer_assets,
-                &mut system_param,
-            ) else {
+        for ((entity, main_entity), phase) in &mut phase.items {
+            let Some(light) = render_lights2d.get(&(*entity, *main_entity)) else {
                 continue;
             };
 
@@ -512,31 +483,43 @@ pub fn prepare_light2d_buffers<L: Light2dMaterial>(
                 }
             };
 
-            light2d_bind_groups.insert(item.entity(), prepared_bind_group);
-            light2d_meta
+            if !light2d_bind_groups.contains_key(entity) {
+                let Ok(prepared_bind_group) = light.instance.as_bind_group(
+                    &light2d_pipeline.light_layout,
+                    &render_device,
+                    &pipeline_cache,
+                    &fallback_buffer,
+                    &shader_buffer_assets,
+                    &mut system_param,
+                ) else {
+                    continue;
+                };
+                light2d_bind_groups.insert(*entity, prepared_bind_group);
+            }
+
+            let instance_index = light2d_meta
                 .instance_buffer
-                .push(Light2dInstance::from(&light.transform, &light_size));
+                .push(Light2dInstance::from(&light.transform, &light_size))
+                as u32;
+            *phase.batch_range_mut() = instance_index..instance_index + 1;
+        }
+    }
+
+    light2d_meta
+        .instance_buffer
+        .write_buffer(&render_device, &render_queue);
+
+    if light2d_meta.index_buffer.len() != 6 {
+        light2d_meta.index_buffer.clear();
+
+        // NOTE: This code is creating 6 indices pointing to 4 vertices.
+        for idx in [2, 0, 1, 1, 3, 2] {
+            light2d_meta.index_buffer.push(idx);
         }
 
         light2d_meta
-            .instance_buffer
+            .index_buffer
             .write_buffer(&render_device, &render_queue);
-
-        if light2d_meta.index_buffer.len() != 6 {
-            light2d_meta.index_buffer.clear();
-
-            // NOTE: This code is creating 6 indices pointing to 4 vertices.
-            light2d_meta.index_buffer.push(2);
-            light2d_meta.index_buffer.push(0);
-            light2d_meta.index_buffer.push(1);
-            light2d_meta.index_buffer.push(1);
-            light2d_meta.index_buffer.push(3);
-            light2d_meta.index_buffer.push(2);
-
-            light2d_meta
-                .index_buffer
-                .write_buffer(&render_device, &render_queue);
-        }
     }
 }
 
@@ -615,13 +598,20 @@ impl<P: PhaseItem, L: Light2dMaterial> RenderCommand<P> for DrawLight2dBatch<L> 
         light2d_meta: SystemParamItem<'w, '_, Self::Param>,
         pass: &mut TrackedRenderPass<'w>,
     ) -> RenderCommandResult {
-        let light2d_meta = light2d_meta.into_inner();
+        if item.batch_range().is_empty() {
+            return RenderCommandResult::Skip;
+        }
 
-        pass.set_index_buffer(
-            light2d_meta.index_buffer.buffer().unwrap().slice(..),
-            IndexFormat::Uint32,
-        );
-        pass.set_vertex_buffer(0, light2d_meta.instance_buffer.buffer().unwrap().slice(..));
+        let light2d_meta = light2d_meta.into_inner();
+        let (Some(index_buffer), Some(instance_buffer)) = (
+            light2d_meta.index_buffer.buffer(),
+            light2d_meta.instance_buffer.buffer(),
+        ) else {
+            return RenderCommandResult::Skip;
+        };
+
+        pass.set_index_buffer(index_buffer.slice(..), IndexFormat::Uint32);
+        pass.set_vertex_buffer(0, instance_buffer.slice(..));
         pass.draw_indexed(0..6, 0, item.batch_range().clone());
 
         RenderCommandResult::Success

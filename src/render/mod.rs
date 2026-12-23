@@ -8,25 +8,29 @@ use indexmap::IndexMap;
 
 use bevy::{
     core_pipeline::{
-        core_2d::extract_core_2d_camera_phases, tonemapping::tonemapping, Core2d, Core2dSystems,
+        Core2d, Core2dSystems, core_2d::extract_core_2d_camera_phases, tonemapping::tonemapping,
     },
+    material::descriptor::BindGroupLayoutDescriptor,
     math::FloatOrd,
     platform::collections::{HashMap, HashSet},
     prelude::*,
     render::{
+        Extract, Render, RenderApp, RenderStartup, RenderSystems,
         render_phase::{
             CachedRenderPipelinePhaseItem, DrawFunctionId, DrawFunctions, PhaseItem,
             PhaseItemExtraIndex, SortedPhaseItem, ViewSortedRenderPhases,
         },
         render_resource::{
-            CachedRenderPipelineId, Extent3d, TextureDescriptor, TextureDimension, TextureFormat,
-            TextureUsages,
+            BindGroup, BindGroupEntries, BindGroupLayoutEntries, CachedRenderPipelineId, Extent3d,
+            PipelineCache, Sampler, SamplerBindingType, ShaderStages, TextureDescriptor,
+            TextureDimension, TextureFormat, TextureSampleType, TextureUsages,
+            binding_types::{sampler, texture_2d, uniform_buffer},
         },
         renderer::RenderDevice,
         sync_world::MainEntity,
         texture::{CachedTexture, TextureCache},
-        view::{ExtractedView, RetainedViewEntity, ViewTarget},
-        Extract, Render, RenderApp, RenderSystems,
+        uniform::ComponentUniforms,
+        view::{ExtractedView, RetainedViewEntity, ViewTarget, ViewUniform, ViewUniforms},
     },
 };
 
@@ -57,9 +61,13 @@ impl Plugin for Light2dRenderPlugin {
                 ExtractSchedule,
                 extract_light2d_phases.after(extract_core_2d_camera_phases),
             )
+            .add_systems(RenderStartup, init_lighting2d_render_resources)
             .add_systems(
                 Render,
-                prepare_lighting_textures.in_set(RenderSystems::PrepareBindGroups),
+                (
+                    prepare_lighting_textures.in_set(RenderSystems::PrepareResources),
+                    prepare_light2d_view_bind_groups.in_set(RenderSystems::PrepareBindGroups),
+                ),
             )
             .add_systems(
                 Core2d,
@@ -73,6 +81,83 @@ impl Plugin for Light2dRenderPlugin {
                         .before(tonemapping),
                 ),
             );
+    }
+}
+
+#[derive(Resource)]
+pub struct Lighting2dRenderResources {
+    pub sampler: Sampler,
+    pub light2d_view_layout: BindGroupLayoutDescriptor,
+}
+
+#[derive(Component, Deref, DerefMut)]
+pub struct Light2dViewBindGroup(pub BindGroup);
+
+pub fn init_lighting2d_render_resources(mut commands: Commands, render_device: Res<RenderDevice>) {
+    let light2d_view_layout = BindGroupLayoutDescriptor::new(
+        "light2d_view_layout",
+        &BindGroupLayoutEntries::sequential(
+            ShaderStages::VERTEX_FRAGMENT,
+            (
+                uniform_buffer::<ViewUniform>(true),
+                uniform_buffer::<ExtractedLighting2dSettings>(true)
+                    .visibility(ShaderStages::FRAGMENT),
+                texture_2d(TextureSampleType::Float { filterable: true })
+                    .visibility(ShaderStages::FRAGMENT),
+                sampler(SamplerBindingType::Filtering).visibility(ShaderStages::FRAGMENT),
+            ),
+        ),
+    );
+
+    let sampler = render_device.create_sampler(&wgpu::SamplerDescriptor {
+        label: Some("lighting2d_nearest_sampler"),
+        ..default()
+    });
+
+    commands.insert_resource(Lighting2dRenderResources {
+        sampler,
+        light2d_view_layout,
+    });
+}
+
+pub fn prepare_light2d_view_bind_groups(
+    mut commands: Commands,
+    render_device: Res<RenderDevice>,
+    render_resources: Res<Lighting2dRenderResources>,
+    view_uniforms: Res<ViewUniforms>,
+    pipeline_cache: Res<PipelineCache>,
+    voronoi_textures: Res<VoronoiTextures>,
+    lighting2d_settings: Res<ComponentUniforms<ExtractedLighting2dSettings>>,
+    views: Query<(Entity, &ExtractedView)>,
+) {
+    let (Some(view_binding), Some(lighting_settings_binding)) = (
+        view_uniforms.uniforms.binding(),
+        lighting2d_settings.binding(),
+    ) else {
+        return;
+    };
+
+    let layout = pipeline_cache.get_bind_group_layout(&render_resources.light2d_view_layout);
+
+    for (entity, view) in &views {
+        let Some(voronoi_texture) = voronoi_textures.get(&view.retained_view_entity) else {
+            continue;
+        };
+
+        let view_bind_group = render_device.create_bind_group(
+            "light2d_view_bind_group",
+            &layout,
+            &BindGroupEntries::sequential((
+                view_binding.clone(),
+                lighting_settings_binding.clone(),
+                &voronoi_texture.input().default_view,
+                &render_resources.sampler,
+            )),
+        );
+
+        commands
+            .entity(entity)
+            .insert(Light2dViewBindGroup(view_bind_group));
     }
 }
 
@@ -275,6 +360,18 @@ impl FlipTexture {
     pub fn flip(&mut self) {
         self.flip = !self.flip;
     }
+
+    pub fn is_flipped(&self) -> bool {
+        self.flip
+    }
+
+    pub fn texture_a(&self) -> &CachedTexture {
+        &self.texture_a
+    }
+
+    pub fn texture_b(&self) -> &CachedTexture {
+        &self.texture_b
+    }
 }
 
 #[derive(Resource, Deref, DerefMut, Default)]
@@ -298,8 +395,8 @@ pub fn prepare_lighting_textures(
 
         let size = view_target.main_texture().size();
         let size = Extent3d {
-            width: (size.width as f32 * settings.scale) as u32,
-            height: (size.height as f32 * settings.scale) as u32,
+            width: ((size.width as f32 * settings.scale) as u32).max(1),
+            height: ((size.height as f32 * settings.scale) as u32).max(1),
             depth_or_array_layers: size.depth_or_array_layers,
         };
 

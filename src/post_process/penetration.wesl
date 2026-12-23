@@ -66,6 +66,11 @@ fn get_sdf(pos: vec2<f32>) -> f32 {
     let uv = world_to_uv(vec3(pos, 0.0), view);
     let samp = textureSampleLevel(voronoi_texture, sampler_obj, uv, 0.0);
 
+    // No occluders / unseeded pixel
+    if samp.x < 0.0 || samp.y < 0.0 {
+        return 1e6;
+    }
+
     // Original seed
     if samp.z == 1.0 {
         return 0.0;

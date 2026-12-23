@@ -1,15 +1,14 @@
 use bevy::{
     asset::AsAssetId,
-    camera::visibility::{add_visibility_class, VisibilityClass},
+    camera::visibility::{VisibilityClass, add_visibility_class},
     prelude::*,
-    render::{extract_component::ExtractComponent, RenderApp},
+    render::sync_world::SyncToRenderWorld,
 };
 
-/// A light occluder component. Should be used alongside a Mesh2d
-#[derive(Component, Clone, Debug, Default, Reflect, ExtractComponent, FromTemplate)]
-#[require(Transform, Visibility, VisibilityClass)]
+/// A light occluder component.
+#[derive(Component, Clone, Debug, Default, Reflect, FromTemplate)]
+#[require(SyncToRenderWorld, Transform, Visibility, VisibilityClass)]
 #[component(on_add = add_visibility_class::<Self>)]
-#[extract_app(RenderApp)]
 pub struct LightOccluder2d {
     /// Any texture with a transparent background. The occluder will take it's shape.
     pub occluder_mask: Handle<Image>,

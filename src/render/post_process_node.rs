@@ -6,9 +6,9 @@ use bevy::{
         extract_component::{ComponentUniforms, DynamicUniformIndex},
         render_resource::{
             BindGroupEntries, CachedRenderPipelineId, Operations, PipelineCache,
-            RenderPassColorAttachment, RenderPassDescriptor, SamplerDescriptor, UniformBuffer,
+            RenderPassColorAttachment, RenderPassDescriptor, UniformBuffer,
         },
-        renderer::{RenderContext, RenderQueue, ViewQuery},
+        renderer::{RenderContext, ViewQuery},
         view::{ExtractedView, ViewTarget, ViewUniformOffset, ViewUniforms},
     },
 };
@@ -18,7 +18,7 @@ use crate::{
         ExtractedLighting2dSettings, Lighting2dCompositePipeline, Lighting2dCompositePipelineId,
         Lighting2dPostProcessPipelines,
     },
-    render::{FlipTexture, LightingTextures, VoronoiTextures},
+    render::{FlipTexture, Lighting2dRenderResources, LightingTextures, VoronoiTextures},
     settings::PenetrationSettings,
 };
 
@@ -44,9 +44,7 @@ pub fn run_penetration_pass(
         return;
     };
 
-    let sampler = render_context
-        .render_device()
-        .create_sampler(&SamplerDescriptor::default());
+    let sampler = &world.resource::<Lighting2dRenderResources>().sampler;
 
     let bind_group = render_context.render_device().create_bind_group(
         "penetration_bind_group",
@@ -56,7 +54,7 @@ pub fn run_penetration_pass(
             lighting_settings_uniforms,
             &lighting_texture.input().default_view,
             &voronoi_texture.input().default_view,
-            &sampler,
+            sampler,
         )),
     );
 
@@ -91,22 +89,17 @@ pub fn run_blur_pass(
     render_context: &mut RenderContext,
     lighting_texture: &mut FlipTexture,
     settings_uniform_offset: u32,
-    direction: IVec2,
+    direction_buffer: &UniformBuffer<IVec2>,
 ) {
     let post_process_pipelines = world.resource::<Lighting2dPostProcessPipelines>();
     let pipeline_cache = world.resource::<PipelineCache>();
 
-    let mut direction = UniformBuffer::from(direction);
-    direction.write_buffer(
-        render_context.render_device(),
-        world.resource::<RenderQueue>(),
-    );
     let (Some(pipeline), Some(lighting_settings_uniforms), Some(direction)) = (
         pipeline_cache.get_render_pipeline(post_process_pipelines.blur_pipeline),
         world
             .resource::<ComponentUniforms<ExtractedLighting2dSettings>>()
             .binding(),
-        direction.binding(),
+        direction_buffer.binding(),
     ) else {
         return;
     };
@@ -159,9 +152,7 @@ pub fn run_composite_pass(
     };
 
     let post_process = view_target.post_process_write();
-    let sampler = render_context
-        .render_device()
-        .create_sampler(&SamplerDescriptor::default());
+    let sampler = &world.resource::<Lighting2dRenderResources>().sampler;
 
     let bind_group = render_context.render_device().create_bind_group(
         "composite_bind_group",
@@ -171,7 +162,7 @@ pub fn run_composite_pass(
             lighting_settings_uniforms,
             post_process.source,
             &lighting_texture.input().default_view,
-            &sampler,
+            sampler,
         )),
     );
 
@@ -248,19 +239,20 @@ pub fn post_process_render_system(
     }
 
     if lighting_settings.blur > 0 {
+        let pipelines = world.resource::<Lighting2dPostProcessPipelines>();
         run_blur_pass(
             world,
             &mut ctx,
             &mut lighting_texture,
             settings_uniform_index.index(),
-            IVec2::new(1, 0),
+            &pipelines.blur_dir_x,
         );
         run_blur_pass(
             world,
             &mut ctx,
             &mut lighting_texture,
             settings_uniform_index.index(),
-            IVec2::new(0, 1),
+            &pipelines.blur_dir_y,
         );
     }
 

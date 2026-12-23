@@ -1,13 +1,4 @@
-// #define_import_path bevy_lit::light2d_common
-
-import bevy_render::view::{
-    View,
-    frag_coord_to_ndc,
-    ndc_to_uv,
-    position_ndc_to_world,
-    position_world_to_ndc,
-    uv_to_ndc
-};
+import bevy_render::view::View;
 import bevy_lit::{
     settings_types::Lighting2dSettings,
     view_transformations::{frag_to_world, world_to_uv}
@@ -48,6 +39,11 @@ fn get_sdf(pos: vec2<f32>) -> f32 {
     let uv = world_to_uv(vec3(pos, 0.0), view);
     let samp = textureSampleLevel(voronoi_texture, voronoi_sampler, uv, 0.0);
 
+    // No occluders / unseeded pixel
+    if samp.x < 0.0 || samp.y < 0.0 {
+        return 1e6;
+    }
+
     // Original seed
     if samp.z == 1.0 {
         return 0.0;
@@ -87,7 +83,10 @@ fn raymarch(ray_origin: vec2<f32>, ray_target: vec2<f32>) -> f32 {
             break;
         }
 
-        light_contrib = min(light_contrib, sdf / ray_progress * sharpness);
+        if ray_progress > 0.0 {
+            light_contrib = min(light_contrib, sdf / ray_progress * sharpness);
+        }
+        
         ray_progress += sdf * (1.0 - jitter) + jitter * fract(sdf * 43758.5453);
     }
 

@@ -9,9 +9,9 @@ var alpha_sampler: sampler;
 fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
     let mask = textureSample(alpha_texture, alpha_sampler, in.uv).a;
 
-    if mask <= 0. {
+    if mask < 0.5 {
         discard;
     }
 
-    return vec4(mask);
+    return vec4(1.0);
 }

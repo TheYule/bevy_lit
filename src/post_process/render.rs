@@ -1,19 +1,20 @@
 use bevy::{
-    asset::{load_embedded_asset, Handle},
+    asset::{Handle, load_embedded_asset},
     core_pipeline::FullscreenShader,
     prelude::*,
     render::{
+        Extract,
         render_resource::{
-            binding_types::{sampler, texture_2d, uniform_buffer},
             BindGroupLayoutDescriptor, BindGroupLayoutEntries, BindGroupLayoutEntry,
             CachedRenderPipelineId, ColorTargetState, ColorWrites, FragmentState, PipelineCache,
             RenderPipelineDescriptor, SamplerBindingType, ShaderStages, ShaderType,
             SpecializedRenderPipeline, SpecializedRenderPipelines, TextureFormat,
-            TextureSampleType,
+            TextureSampleType, UniformBuffer,
+            binding_types::{sampler, texture_2d, uniform_buffer},
         },
+        renderer::{RenderDevice, RenderQueue},
         sync_world::RenderEntity,
         view::{ExtractedView, ViewUniform},
-        Extract,
     },
     shader::Shader,
 };
@@ -26,6 +27,8 @@ pub struct Lighting2dPostProcessPipelines {
     pub penetration_pipeline: CachedRenderPipelineId,
     pub blur_layout: BindGroupLayoutDescriptor,
     pub blur_pipeline: CachedRenderPipelineId,
+    pub blur_dir_x: UniformBuffer<IVec2>,
+    pub blur_dir_y: UniformBuffer<IVec2>,
 }
 
 fn create_post_process_pipeline(
@@ -64,6 +67,8 @@ fn create_post_process_pipeline(
 
 pub fn init_post_process_pipelines(
     mut commands: Commands,
+    render_device: Res<RenderDevice>,
+    render_queue: Res<RenderQueue>,
     pipeline_cache: Res<PipelineCache>,
     asset_server: Res<AssetServer>,
     fullscreen_shader: Res<FullscreenShader>,
@@ -100,11 +105,19 @@ pub fn init_post_process_pipelines(
         ),
     );
 
+    let mut blur_dir_x = UniformBuffer::from(IVec2::new(1, 0));
+    blur_dir_x.write_buffer(&render_device, &render_queue);
+
+    let mut blur_dir_y = UniformBuffer::from(IVec2::new(0, 1));
+    blur_dir_y.write_buffer(&render_device, &render_queue);
+
     commands.insert_resource(Lighting2dPostProcessPipelines {
         penetration_layout,
         penetration_pipeline,
         blur_layout,
         blur_pipeline,
+        blur_dir_x,
+        blur_dir_y,
     });
 }
 
