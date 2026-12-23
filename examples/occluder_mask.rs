@@ -39,8 +39,7 @@ fn setup(mut commands: Commands, assets: Res<AssetServer>) {
     let occluder_mask = lettering_handle;
 
     commands.spawn_scene(bsn! {
-        Mesh2d(asset_value(Rectangle::new(411., 200.)))
-        MeshMaterial2d<ColorMaterial>(asset_value(ColorMaterial::from(sprite_image)))
+        Sprite { image: sprite_image }
         LightOccluder2d { occluder_mask }
     });
 
